@@ -117,3 +117,13 @@ it('loads public feedback policy before sign-in while keeping user items private
   expect((await browserProxy(request('v1/feedback/items'), ['v1', 'feedback', 'items'], config)).status).toBe(401)
   expect(fetcher).toHaveBeenCalledOnce()
 })
+
+it('forwards the Photo and Video paths the SDK calls', async () => {
+  for (const path of ['v1/photos/register', 'v1/photos/public/0190aaaa-0000-7000-8000-000000000001/manifest', 'v1/videos/register']) {
+    fetcher.mockClear()
+    const response = await browserProxy(request(path), path.split('/'), config)
+    expect(response.status, path).toBe(200)
+    expect(fetcher.mock.calls[0][0].toString()).toBe(`https://api.example.com/${path}`)
+  }
+  expect((await browserProxy(request('v1/vault/secrets'), ['v1', 'vault', 'secrets'], config)).status).toBe(404)
+})

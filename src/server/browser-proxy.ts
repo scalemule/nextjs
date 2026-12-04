@@ -37,7 +37,8 @@ export function isSameOriginRequest(request: Request): boolean {
 // Data APIs available with a publishable key + validated user session. Auth and
 // platform administration are deliberately absent: those have dedicated routes
 // that consume credentials and set cookies without returning session tokens.
-const SERVICES = new Set(['storage', 'photo', 'video', 'audio', 'media', 'tts', 'social', 'chat', 'realtime', 'money', 'billing', 'flags', 'notifications', 'search', 'presence', 'conference', 'gallop', 'data', 'forms', 'preferences', 'feedback', 'referrals'])
+// The SDK calls Photo and Video at /v1/photos and /v1/videos; the singular names are kept for older callers.
+const SERVICES = new Set(['storage', 'photo', 'photos', 'video', 'videos', 'audio', 'media', 'tts', 'social', 'chat', 'realtime', 'money', 'billing', 'flags', 'notifications', 'search', 'presence', 'conference', 'gallop', 'data', 'forms', 'preferences', 'feedback', 'referrals'])
 const AUTH_ROUTES = new Set([
   'GET me', 'GET mfa/status', 'GET oauth/providers',
   'PATCH profile', 'POST change-password', 'POST change-email', 'POST delete-account', 'POST export-data',

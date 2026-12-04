@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.75
+
+- **Photo and video calls work with cookie-only sessions.** The browser data proxy (`<authProxyUrl>/client`) allowed `photo` and `video`, but the SDK calls `/v1/photos` and `/v1/videos`, so every call answered 404: `useMedia().upload(file, { visibility: 'anonymous_visible' })` uploaded the file and then waited about 75 seconds for a manifest it could never read. Both plural paths are now allowed. No change for apps that hold a session token in the browser.
+
 ## 0.1.74
 
 - **Vault writes no longer depend on the server echoing the secret.** ScaleMule Vault now answers writes with metadata only (path, version, type, timestamps; bundles add field names), never the stored value or a connection URL. The server client keeps its return shapes: `secrets.set` and `secrets.rotate` return the `value` you passed in, `bundles.set` returns the `type` and `data` you passed in, and `secrets.rollback` reads the restored value back with an explicit GET. A value echoed by an older server is never passed through. No API changes.
