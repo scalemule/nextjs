@@ -91,7 +91,33 @@ describe('me route', () => {
     expect(response.status).toBe(status)
     expect(body.success).toBe(false)
     expect(body.error.code).toBe(error instanceof ScaleMuleApiError ? error.code : 'SESSION_CHECK_FAILED')
+    expect(body.error.message).toBe('The session could not be checked')
     expect(body.data).toBeUndefined()
     expect(cookies).toEqual([])
+  })
+
+  it('keeps a session refreshed before the retried check failed', async () => {
+    mockMe.mockImplementation(async (_token: string, options?: { onTokenRotated?: (token: string) => void }) => {
+      options?.onTokenRotated?.('rotated-token')
+      throw new ScaleMuleApiError({ code: 'SERVER_ERROR', message: 'fetch failed' })
+    })
+
+    const { response, body, cookies } = await me()
+
+    expect(response.status).toBe(503)
+    expect(body.success).toBe(false)
+    expect(cookies.some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=rotated-token`))).toBe(true)
+    expect(cookies.some((c) => c.startsWith(`${USER_ID_COOKIE_NAME}=user-1`))).toBe(true)
+    expect(cookies.some((c) => c.includes('Max-Age=0'))).toBe(false)
+  })
+
+  it('does not pass an upstream page on to the browser', async () => {
+    mockMe.mockRejectedValue(
+      new ScaleMuleApiError({ code: 'HTTP_502', message: '<html><body>502 Bad Gateway</body></html>' }, 502)
+    )
+
+    const { body } = await me()
+
+    expect(JSON.stringify(body)).not.toContain('<html>')
   })
 })

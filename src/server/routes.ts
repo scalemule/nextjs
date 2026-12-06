@@ -700,12 +700,21 @@ export function createAuthRoutes(config: AuthRoutesConfig = {}): {
             }
             // A network failure, rate limit or outage says nothing about the
             // session. Clearing the cookies here signed people out whenever
-            // one check failed; report the failure and keep the session.
-            return withNorm(errorResponse(
+            // one check failed; report the failure and keep the session. The
+            // upstream message is not passed on (it can be a proxy's page).
+            const failure = errorResponse(
               apiErr?.code || 'SESSION_CHECK_FAILED',
-              apiErr?.message || 'The session could not be checked',
+              'The session could not be checked',
               apiErr?.status && apiErr.status >= 400 ? apiErr.status : 503
-            ))
+            )
+            // The session may have been refreshed before the retry failed;
+            // the old token no longer works, so keep the new one.
+            const refreshedToken: string | null = rotated
+            if (refreshedToken) {
+              const carrier = withRefreshedSession(refreshedToken, session.userId, {}, cookieOptions)
+              for (const cookie of carrier.headers.getSetCookie()) failure.headers.append('Set-Cookie', cookie)
+            }
+            return withNorm(failure)
           }
 
           // If the gateway rotated the session token, update the HTTP-only cookie

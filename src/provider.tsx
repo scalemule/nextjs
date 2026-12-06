@@ -62,6 +62,8 @@ function setCachedUser(user: User | null): void {
 
 /** Waits before re-checking a session whose check failed (not ended). */
 const PROXY_SESSION_RETRY_DELAYS_MS = [1_000, 3_000]
+/** A check that has not answered by then counts as failed. */
+const PROXY_SESSION_CHECK_TIMEOUT_MS = 10_000
 
 type ProxySessionCheck =
   | { kind: 'user'; data: { user: User; sessionToken?: string; userId?: string } }
@@ -75,16 +77,21 @@ type ProxySessionCheck =
  */
 async function checkProxySession(authProxyUrl: string): Promise<ProxySessionCheck> {
   let response: Response
-  try {
-    response = await fetch(`${authProxyUrl}/me`, { credentials: 'include' })
-  } catch {
-    return { kind: 'failed' }
-  }
-  const body = (await response.json().catch(() => null)) as {
+  let body: {
     success?: boolean
     data?: { user?: User; sessionToken?: string; userId?: string; error?: unknown } | null
     error?: unknown
   } | null
+  try {
+    const timeout =
+      typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(PROXY_SESSION_CHECK_TIMEOUT_MS)
+        : undefined
+    response = await fetch(`${authProxyUrl}/me`, { credentials: 'include', signal: timeout })
+    body = (await response.json().catch(() => null)) as typeof body
+  } catch {
+    return { kind: 'failed' }
+  }
   if (body?.success && body.data?.user) {
     return { kind: 'user', data: body.data as { user: User; sessionToken?: string; userId?: string } }
   }
