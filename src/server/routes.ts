@@ -688,11 +688,23 @@ export function createAuthRoutes(config: AuthRoutesConfig = {}): {
                 rotated = newToken
               }
             })
-          } catch {
-            // Session invalid, clear cookies
-            return withNorm(clearSession(
-              { error: { code: 'SESSION_EXPIRED', message: 'Session expired' } },
-              cookieOptions
+          } catch (err) {
+            const apiErr = err instanceof ScaleMuleApiError ? err : null
+            // Only a session the backend rejected is over: clear the cookies
+            // (same answer as before, so existing callers keep working).
+            if (isSessionEndedError(apiErr)) {
+              return withNorm(clearSession(
+                { error: { code: 'SESSION_EXPIRED', message: 'Session expired' } },
+                cookieOptions
+              ))
+            }
+            // A network failure, rate limit or outage says nothing about the
+            // session. Clearing the cookies here signed people out whenever
+            // one check failed; report the failure and keep the session.
+            return withNorm(errorResponse(
+              apiErr?.code || 'SESSION_CHECK_FAILED',
+              apiErr?.message || 'The session could not be checked',
+              apiErr?.status && apiErr.status >= 400 ? apiErr.status : 503
             ))
           }
 

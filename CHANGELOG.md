@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.76
+
+- **A failed session check no longer signs people out.** `GET <authProxyUrl>/me` cleared the session cookies whenever the check failed, for any reason: a network blip between the app server and the gateway, a rate limit or a deploy signed the person out of that browser, and apps that answer "session expired" with a sign-out then deleted a session the platform still held as valid. Now only a session the platform rejects (a 401 or a session-ended code) is cleared, with the same answer as before; any other failure answers its own status (503 when there is none) with `{ success: false, error }` and leaves the cookies alone, the rule the refresh route already followed.
+- **The provider keeps a known user when the check fails.** In auth proxy mode a failed `/me` check (network error, 5xx, rate limit, a page that is not JSON) is retried after 1 and 3 seconds; if it keeps failing, a user cached from earlier stays signed in. A 401, a session-ended code or a successful answer without a user still signs out at once.
+
 ## 0.1.75
 
 - **Photo and video calls work with cookie-only sessions.** The browser data proxy (`<authProxyUrl>/client`) allowed `photo` and `video`, but the SDK calls `/v1/photos` and `/v1/videos`, so every call answered 404: `useMedia().upload(file, { visibility: 'anonymous_visible' })` uploaded the file and then waited about 75 seconds for a manifest it could never read. Both plural paths are now allowed. No change for apps that hold a session token in the browser.
