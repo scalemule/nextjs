@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.77
+
+- **`createAuthMiddleware` keeps the session when it cannot check it.** With validation on (the default), the middleware deleted the session cookies and redirected to sign-in whenever `auth.me` failed, for any reason, so an auth outage, a rate limit or a network blip signed people out. Now only a session the platform rejects (a 401 or a session-ended code) is cleared, as before. Any other failure still blocks the request, but answers 503 with `Retry-After: 2` and keeps the cookies: a short text for pages, and `{ success: false, error: { code: 'AUTH_SERVICE_UNAVAILABLE' } }` for `/api/` routes. This follows the same rule as `/me` in 0.1.76. For fail-open behavior, keep using `skipValidation: true`.
+
 ## 0.1.76
 
 - **A failed session check no longer signs people out.** `GET <authProxyUrl>/me` cleared the session cookies whenever the check failed, for any reason: a network blip between the app server and the gateway, a rate limit or a deploy signed the person out of that browser, and apps that answer "session expired" with a sign-out then deleted a session the platform still held as valid. Now only a session the platform rejects (a 401 or a session-ended code) is cleared, with the same answer as before; any other failure answers its own status (503 when there is none) with `{ success: false, error }` and leaves the cookies alone, the rule the refresh route already followed. If the session was refreshed before the failed retry, the new token is kept. The upstream error text is no longer passed to the browser (it could be a proxy's HTML page).

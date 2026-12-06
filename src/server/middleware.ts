@@ -23,6 +23,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getSessionFromRequest, SESSION_COOKIE_NAME, USER_ID_COOKIE_NAME } from './cookies'
 import { createServerClient } from './client'
+import { isSessionEndedError } from '../session-errors'
 
 // ============================================================================
 // Types
@@ -97,6 +98,23 @@ function matchesPattern(pathname: string, patterns: string[]): boolean {
  * })
  * ```
  */
+const SESSION_CHECK_UNAVAILABLE = 'Sign-in could not be checked right now. Try again in a moment.'
+
+/** A protected request whose session could not be checked: try again, nothing ended. */
+function sessionCheckUnavailable(pathname: string): NextResponse {
+  const headers = { 'Retry-After': '2', 'Cache-Control': 'no-store' }
+  if (pathname.startsWith('/api/')) {
+    return NextResponse.json(
+      { success: false, error: { code: 'AUTH_SERVICE_UNAVAILABLE', message: SESSION_CHECK_UNAVAILABLE } },
+      { status: 503, headers }
+    )
+  }
+  return new NextResponse(SESSION_CHECK_UNAVAILABLE, {
+    status: 503,
+    headers: { ...headers, 'Content-Type': 'text/plain; charset=utf-8' },
+  })
+}
+
 export function createAuthMiddleware(config: AuthMiddlewareConfig = {}) {
   const {
     protectedRoutes = [],
@@ -155,13 +173,19 @@ export function createAuthMiddleware(config: AuthMiddlewareConfig = {}) {
         const sm = createServerClient()
         await sm.auth.me(session.sessionToken)
       } catch (error) {
-        // Session invalid or network error - fail closed for security (block access)
+        if (isSessionEndedError(error)) {
+          // The backend says the session is over: clear it and go to sign-in.
+          const response = NextResponse.redirect(new URL(redirectTo, request.url))
+          response.cookies.delete(SESSION_COOKIE_NAME)
+          response.cookies.delete(USER_ID_COOKIE_NAME)
+          return response
+        }
+        // The check itself failed (network, outage, rate limit). Still block
+        // the request (fail closed), but keep the session: clearing it here
+        // signed people out of sessions that were still valid.
         // If you need fail-open behavior, use skipValidation: true
-        console.error('[ScaleMule Middleware] Session validation failed, blocking request:', error)
-        const response = NextResponse.redirect(new URL(redirectTo, request.url))
-        response.cookies.delete(SESSION_COOKIE_NAME)
-        response.cookies.delete(USER_ID_COOKIE_NAME)
-        return response
+        console.error('[ScaleMule Middleware] Session could not be checked, blocking request:', error)
+        return sessionCheckUnavailable(pathname)
       }
     }
 
