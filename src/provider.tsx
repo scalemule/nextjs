@@ -26,6 +26,7 @@ import {
 } from '@scalemule/sdk'
 import { ScaleMuleClient, createClient } from './client'
 import { setSdkTelemetryEndpoint } from './sdk-telemetry'
+import { isSessionEndedError } from './session-errors'
 import type { User, ScaleMuleConfig, ApiError, LoginResponse } from './types'
 
 // ============================================================================
@@ -53,6 +54,56 @@ function setCachedUser(user: User | null): void {
       localStorage.removeItem(USER_CACHE_KEY)
     }
   } catch {}
+}
+
+// ============================================================================
+// Auth proxy session check
+// ============================================================================
+
+/** Waits before re-checking a session whose check failed (not ended). */
+const PROXY_SESSION_RETRY_DELAYS_MS = [1_000, 3_000]
+/** A check that has not answered by then counts as failed. */
+const PROXY_SESSION_CHECK_TIMEOUT_MS = 10_000
+
+type ProxySessionCheck =
+  | { kind: 'user'; data: { user: User; sessionToken?: string; userId?: string } }
+  | { kind: 'ended' }
+  | { kind: 'failed' }
+
+/**
+ * Asks the auth proxy who is signed in. "ended" only when the answer says
+ * the session is over (a 401, a session-ended code, or a successful answer
+ * without a user); anything else is "failed" and says nothing about it.
+ */
+async function checkProxySession(authProxyUrl: string): Promise<ProxySessionCheck> {
+  let response: Response
+  let body: {
+    success?: boolean
+    data?: { user?: User; sessionToken?: string; userId?: string; error?: unknown } | null
+    error?: unknown
+  } | null
+  try {
+    const timeout =
+      typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(PROXY_SESSION_CHECK_TIMEOUT_MS)
+        : undefined
+    response = await fetch(`${authProxyUrl}/me`, { credentials: 'include', signal: timeout })
+    body = (await response.json().catch(() => null)) as typeof body
+  } catch {
+    return { kind: 'failed' }
+  }
+  if (body?.success && body.data?.user) {
+    return { kind: 'user', data: body.data as { user: User; sessionToken?: string; userId?: string } }
+  }
+  if (
+    response.status === 401 ||
+    isSessionEndedError(body?.error) ||
+    isSessionEndedError(body?.data?.error) ||
+    (response.ok && body?.success === true)
+  ) {
+    return { kind: 'ended' }
+  }
+  return { kind: 'failed' }
 }
 
 // ============================================================================
@@ -449,42 +500,40 @@ export function ScaleMuleProvider({
             setInitializing(false)
           }
 
-          // Revalidate session in the background
+          // Revalidate session in the background. Only an answer that says
+          // the session is over signs the person out. A check that failed
+          // (network, outage, rate limit, a page that is not JSON) says
+          // nothing about the session, whose cookie is still there: it is
+          // retried, and if it keeps failing a known user stays signed in.
           try {
-            const response = await fetch(`${authProxyUrl}/me`, {
-              credentials: 'include',
-            })
-            const data = await response.json()
+            let check = await checkProxySession(authProxyUrl)
+            for (const delay of PROXY_SESSION_RETRY_DELAYS_MS) {
+              if (check.kind !== 'failed' || !mounted) break
+              await new Promise((resolve) => setTimeout(resolve, delay))
+              check = await checkProxySession(authProxyUrl)
+            }
 
             if (mounted) {
-              if (data.success && data.data?.user) {
-                client.setCookieSession(data.data.user.id)
-                setUser(data.data.user)
-                setCachedUser(data.data.user)
+              if (check.kind === 'user') {
+                const data = check.data
+                client.setCookieSession(data.user.id)
+                setUser(data.user)
+                setCachedUser(data.user)
                 // Explicit bearer compatibility mode may still supply a token.
-                if (data.data.sessionToken) {
-                  await client.setSession(data.data.sessionToken, data.data.userId || '')
+                if (data.sessionToken) {
+                  await client.setSession(data.sessionToken, data.userId || '')
+                }
+              } else if (check.kind === 'failed' && cachedUser) {
+                client.setCookieSession(cachedUser.id)
+                if (debug) {
+                  console.debug('[ScaleMule] Auth proxy session check failed; keeping the signed-in user')
                 }
               } else {
-                // Session invalid — clear cached user
+                // The session is over, or it could not be checked and no
+                // user is known: show the signed-out state (cookies untouched).
                 client.setCookieSession(null)
                 setUser(null)
                 setCachedUser(null)
-              }
-            }
-          } catch {
-            // Network/parse error on /me — treat as no session. Better
-            // to briefly show the unauthenticated state than to leave
-            // a stale cached user on screen with a cookie that may
-            // already be invalid; otherwise a transient /me failure
-            // (proxy 500, parse error, mid-deploy blip) leaves the app
-            // looking logged-in even though no valid session exists.
-            if (mounted) {
-              client.setCookieSession(null)
-              setUser(null)
-              setCachedUser(null)
-              if (debug) {
-                console.debug('[ScaleMule] Auth proxy session check failed; clearing cached user')
               }
             }
           } finally {

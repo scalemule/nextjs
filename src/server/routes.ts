@@ -688,12 +688,33 @@ export function createAuthRoutes(config: AuthRoutesConfig = {}): {
                 rotated = newToken
               }
             })
-          } catch {
-            // Session invalid, clear cookies
-            return withNorm(clearSession(
-              { error: { code: 'SESSION_EXPIRED', message: 'Session expired' } },
-              cookieOptions
-            ))
+          } catch (err) {
+            const apiErr = err instanceof ScaleMuleApiError ? err : null
+            // Only a session the backend rejected is over: clear the cookies
+            // (same answer as before, so existing callers keep working).
+            if (isSessionEndedError(apiErr)) {
+              return withNorm(clearSession(
+                { error: { code: 'SESSION_EXPIRED', message: 'Session expired' } },
+                cookieOptions
+              ))
+            }
+            // A network failure, rate limit or outage says nothing about the
+            // session. Clearing the cookies here signed people out whenever
+            // one check failed; report the failure and keep the session. The
+            // upstream message is not passed on (it can be a proxy's page).
+            const failure = errorResponse(
+              apiErr?.code || 'SESSION_CHECK_FAILED',
+              'The session could not be checked',
+              apiErr?.status && apiErr.status >= 400 ? apiErr.status : 503
+            )
+            // The session may have been refreshed before the retry failed;
+            // the old token no longer works, so keep the new one.
+            const refreshedToken: string | null = rotated
+            if (refreshedToken) {
+              const carrier = withRefreshedSession(refreshedToken, session.userId, {}, cookieOptions)
+              for (const cookie of carrier.headers.getSetCookie()) failure.headers.append('Set-Cookie', cookie)
+            }
+            return withNorm(failure)
           }
 
           // If the gateway rotated the session token, update the HTTP-only cookie
