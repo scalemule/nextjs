@@ -151,6 +151,13 @@ const browserStorage: StorageAdapter | null =
     : null
 
 /**
+ * The provider's client, once `useAuth` has rendered. `proxyFetch` is a
+ * module function with no access to React context, so the hook leaves the
+ * client here for it.
+ */
+let pageClient: { ensureAnonymousId?: () => Promise<string> } | null = null
+
+/**
  * Resolve the visitor's anonymous ID for proxy-auth requests.
  *
  * Reads the canonical `scalemule_anonymous_id` (with legacy-key migration),
@@ -160,6 +167,17 @@ const browserStorage: StorageAdapter | null =
  * the canonical-read path.
  */
 async function getProxyAnonymousId(): Promise<string | undefined> {
+  // The provider's client holds the id the page's analytics events carry.
+  // Ask it first, so the auth proxy names the same visitor whatever store
+  // the app gave the provider.
+  const held = pageClient
+  if (held && typeof held.ensureAnonymousId === 'function') {
+    try {
+      return await held.ensureAnonymousId()
+    } catch {
+      // Fall through to the browser store.
+    }
+  }
   if (!browserStorage) return undefined
   try {
     return await ensureAnonymousId(browserStorage)
@@ -247,6 +265,7 @@ async function proxyFetch<T>(
 
 export function useAuth(): UseAuthReturn {
   const { client, user, setUser, initializing, error, setError, authProxyUrl, enableAccountSwitcher, accountSwitcherPrivacy, requestSecurityCode } = useScaleMule()
+  pageClient = client
 
   // ============================================================================
   // Basic Auth Methods

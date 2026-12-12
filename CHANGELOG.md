@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.78
+
+- **A first-time visitor keeps one anonymous id.** On a first page load the provider's client and the auth proxy each resolved the visitor's anonymous id through their own storage adapter, and each minted one. The stored id won from the second page on, so the first page's analytics events carried an id the rest of the visit never used, and ad attribution counted one visitor twice. Fixed in `@scalemule/sdk` 0.0.87, which this release now depends on (the previous range resolved to 0.0.83 only).
+- The auth proxy now takes the id from the provider's client, so both name the same visitor when the app passes its own `storage` to the provider.
+- No API change. Rebuild and release the site to pick it up; visitors who already have an id keep it.
+
 ## 0.1.77
 
 - **`createAuthMiddleware` keeps the session when it cannot check it.** With validation on (the default), the middleware deleted the session cookies and redirected to sign-in whenever `auth.me` failed, for any reason, so an auth outage, a rate limit or a network blip signed people out. Now only a session the platform rejects (a 401 or a session-ended code) is cleared, as before. Any other failure still blocks the request, but answers 503 with `Retry-After: 2` and keeps the cookies: a short text for pages, and `{ success: false, error: { code: 'AUTH_SERVICE_UNAVAILABLE' } }` for `/api/` routes. This follows the same rule as `/me` in 0.1.76. For fail-open behavior, keep using `skipValidation: true`.
