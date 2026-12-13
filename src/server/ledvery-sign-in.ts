@@ -141,7 +141,10 @@ function sameText(a: string, b: string): boolean {
  * for `?link=1`. Pass `await cookies()` from `next/headers`.
  */
 export function ledveryLinkPending(cookieStore: { has(name: string): boolean }): boolean {
-  return cookieStore.has('__Host-sm-ledvery-link') || cookieStore.has('sm-ledvery-link')
+  if (cookieStore.has('__Host-sm-ledvery-link')) return true
+  // The plain name exists for http in local development only: on a live
+  // site another subdomain could set it.
+  return process.env.NODE_ENV !== 'production' && cookieStore.has('sm-ledvery-link')
 }
 
 export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { GET: RouteHandler; POST: RouteHandler } {
@@ -167,8 +170,35 @@ export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { 
   const FRESH = prefix + 'fresh'
   const FLOW = [STATE, NEXT, LINK, PROVIDER, VISITOR, FRESH]
 
-  const returnTo = (value: string | null | undefined) =>
-    config.returnTo ? config.returnTo(value) : validateSafeRedirect(value, { defaultPath: defaultReturn })
+  /**
+   * Where the person goes after signing in: always a path on this
+   * application. Whatever rule chose it, the answer is resolved the way a
+   * browser would and kept only when it stays on this origin.
+   */
+  const returnTo = (value: string | null | undefined): string => {
+    const chosen = config.returnTo ? config.returnTo(value) : validateSafeRedirect(value, { defaultPath: defaultReturn })
+    try {
+      const target = new URL(chosen, origin)
+      if (target.origin === origin) return target.pathname + target.search + target.hash
+    } catch {
+      // Not an address at all.
+    }
+    return defaultReturn
+  }
+
+  /** The request was made by a page of this application, not by a link or page elsewhere. */
+  function fromThisApplication(request: Request): boolean {
+    const site = request.headers.get('sec-fetch-site')
+    if (site) return site === 'same-origin'
+    // Browsers that do not say: the page that sent the person must be ours.
+    const referer = request.headers.get('referer')
+    if (!referer) return false
+    try {
+      return new URL(referer).origin === origin
+    } catch {
+      return false
+    }
+  }
 
   function flowCookie(name: string, value: string, maxAge = FLOW_SECONDS): string {
     return `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`
@@ -323,7 +353,12 @@ export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { 
         headers.append('Set-Cookie', flowCookie(STATE, state))
         headers.append('Set-Cookie', flowCookie(NEXT, next))
         headers.append('Set-Cookie', flowCookie(PROVIDER, provider))
-        const visitor = query.get('visitor') ?? request.headers.get('x-anonymous-id')
+        // The visitor this sign-in is credited to. Only a page of this
+        // application may name it: a link from elsewhere must not put its own
+        // id on someone's new account. A restarted sign-in keeps the one the
+        // first leg stored.
+        const named = fromThisApplication(request) ? query.get('visitor') ?? request.headers.get('x-anonymous-id') : null
+        const visitor = named && VISITOR_ID.test(named) ? named : readCookie(request, VISITOR)
         if (visitor && VISITOR_ID.test(visitor)) headers.append('Set-Cookie', flowCookie(VISITOR, visitor))
         if (fresh) headers.append('Set-Cookie', flowCookie(FRESH, '1'))
         return redirect(address, headers)
@@ -356,13 +391,11 @@ export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { 
           Object.prototype.hasOwnProperty.call(providers, provider)
         ) {
           const again = new URL(basePath + '/start', origin)
-          again.search = new URLSearchParams({
-            provider,
-            next,
-            fresh: '1',
-            ...(visitor && VISITOR_ID.test(visitor) ? { visitor } : {}),
-          }).toString()
-          return redirect(again, clearFlow(new Headers()))
+          again.search = new URLSearchParams({ provider, next, fresh: '1' }).toString()
+          // The visitor stays in its cookie for the second leg.
+          const headers = clearFlow(new Headers())
+          if (visitor && VISITOR_ID.test(visitor)) headers.append('Set-Cookie', flowCookie(VISITOR, visitor))
+          return redirect(again, headers)
         }
         const target = new URL(signInPath, origin)
         target.search = new URLSearchParams({ link: '1' }).toString()

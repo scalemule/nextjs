@@ -70,7 +70,7 @@ function isSafeSchemeRelative(input: string): boolean {
  *
  * Rejects everything else, including:
  *   - schema-relative URLs (`//evil.example`)
- *   - backslash-prefixed paths
+ *   - anything with a backslash or a control character (tab, line break)
  *   - `javascript:`, `data:`, `mailto:`, `vbscript:` etc.
  *   - bare hostnames (`example.com/path`)
  *   - malformed URLs
@@ -83,6 +83,10 @@ export function validateSafeRedirect(
   if (!input || typeof input !== 'string') return defaultPath;
   const trimmed = input.trim();
   if (!trimmed) return defaultPath;
+  // URL parsers drop tabs and line breaks and read `\` as `/`, so
+  // `/<tab>/evil.example` would resolve to another site. No real path
+  // carries a control character or a backslash.
+  if (/[\u0000-\u001f\u007f\\]/.test(trimmed)) return defaultPath;
   if (!isSafeSchemeRelative(trimmed)) return defaultPath;
 
   // Reject obviously dangerous scheme prefixes before any URL parsing.

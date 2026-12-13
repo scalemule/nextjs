@@ -5,8 +5,8 @@
 - **Sign-in through Ledvery in one route file.** `createLedverySignInRoutes({ origin, clientId })` from `@scalemule/nextjs/server` gives an application "Continue with Google", "Continue with email" and (where it is set up) Apple through Ledvery, ending in the application's own ScaleMule session in HTTP-only cookies. Mount it at `app/api/auth/ledvery/[action]/route.ts`. It replaces the route each application wrote by hand: start, the return from Ledvery, and the connect step for a person who already has an account here (`LINK_REQUIRED`). The application needs only its `SCALEMULE_API_KEY`; it holds no Ledvery secret. See `docs/LEDVERY.md`.
 - **`startLedverySignIn(provider, { next })`** (and `ledverySignInUrl`) from `@scalemule/nextjs` begin that sign-in from a button and carry the visitor id, so an account made this way is credited to the visit that led to it.
 - **`connectLedveryAccount({ password })`** from `@scalemule/nextjs` finishes the connect step for a person who already has an account, and answers with a `status` the page shows (`signed_in`, `code_required`, `mfa_required`, `refused`, `expired`, ...).
-- **The browser data proxy forwards `workspaces`, `agents` and `agent-projects`.** An application whose pages call these services can now use cookie-only sessions (the default) instead of `sessionMode: 'bearer'`.
-- No change for applications that use none of these.
+- **Security: `validateSafeRedirect` refuses tabs, line breaks, other control characters and backslashes.** A browser drops tabs and line breaks from an address, so `/<tab>/evil.example` passed the check and then resolved to another site. Every caller of `validateSafeRedirect` and `withSafeRedirect` gets the fix by upgrading.
+- No other change for applications that use none of these.
 
 ## 0.1.78
 

@@ -74,7 +74,10 @@ describe('start', () => {
     fetcher.mockResolvedValueOnce(authorizeAnswer())
     const { GET } = createLedverySignInRoutes(config())
     const response = await GET(
-      request('start', { query: { provider: 'google', next: '/creator/ana?tab=posts', visitor: VISITOR } }),
+      request('start', {
+        query: { provider: 'google', next: '/creator/ana?tab=posts', visitor: VISITOR },
+        init: { headers: { 'sec-fetch-site': 'same-origin' } },
+      }),
       params('start')
     )
     expect(response.status).toBe(303)
@@ -151,17 +154,108 @@ describe('start', () => {
     }
   })
 
+  // A browser drops tabs and line breaks from an address and reads `\\` as `/`,
+  // so each of these would leave the site if it were followed.
+  const OFF_SITE = [
+    'https://evil.example/x',
+    '//evil.example',
+    '\\\\evil.example',
+    '/\t/evil.example',
+    '/\n/evil.example',
+    '/\r\\evil.example',
+    '/\t\\evil.example',
+    '\t//evil.example',
+    '/\\evil.example',
+    '/\u0000/evil.example',
+    'javascript:alert(1)',
+  ]
+
   it('keeps only a safe return path and a well-formed visitor id', async () => {
     const { GET } = createLedverySignInRoutes(config({ defaultReturn: '/home' }))
-    for (const next of ['https://evil.example/x', '//evil.example', '\\\\evil.example', '']) {
+    for (const next of [...OFF_SITE, '']) {
       fetcher.mockResolvedValueOnce(authorizeAnswer())
       const response = await GET(
-        request('start', { query: { provider: 'google', next, visitor: 'bad id; Path=/x' } }),
+        request('start', {
+          query: { provider: 'google', next, visitor: 'bad id; Path=/x' },
+          init: { headers: { 'sec-fetch-site': 'same-origin' } },
+        }),
         params('start')
       )
-      expect(cookieNamed(response, '__Host-sm-ledvery-return'), next).toContain('=%2Fhome;')
+      expect(cookieNamed(response, '__Host-sm-ledvery-return'), JSON.stringify(next)).toContain('=%2Fhome;')
       expect(setCookies(response).some(c => c.startsWith('__Host-sm-ledvery-visitor=') && !c.includes('Max-Age=0'))).toBe(false)
     }
+  })
+
+  it('never sends a signed-in person off the site', async () => {
+    const { GET } = createLedverySignInRoutes(config({ defaultReturn: '/home' }))
+    for (const next of OFF_SITE) {
+      fetcher.mockResolvedValueOnce(Response.json({ success: true, data: { id: USER } }))
+      const response = await GET(
+        request('start', { query: { provider: 'google', next }, cookies: { sm_session: 'live' } }),
+        params('start')
+      )
+      expect(location(response).origin, JSON.stringify(next)).toBe(ORIGIN)
+      expect(location(response).pathname, JSON.stringify(next)).toBe('/home')
+    }
+  })
+
+  it('keeps the person on the site whatever the application rule answers', async () => {
+    for (const answer of [...OFF_SITE, 'https://www.example.com.evil.example/', 'http://www.example.com/x']) {
+      fetcher.mockResolvedValueOnce(authorizeAnswer())
+      const { GET } = createLedverySignInRoutes(config({ defaultReturn: '/home', returnTo: () => answer }))
+      const response = await GET(request('start', { query: { provider: 'google', next: '/x' } }), params('start'))
+      const stored = decodeURIComponent((cookieNamed(response, '__Host-sm-ledvery-return') ?? '').split(';')[0].split('=')[1])
+      // What is stored is a path, and a browser resolves it to this site.
+      expect(stored.startsWith('/') && !stored.startsWith('//'), JSON.stringify(answer)).toBe(true)
+      expect(new URL(stored, ORIGIN).origin, JSON.stringify(answer)).toBe(ORIGIN)
+      expect(new URL(stored, ORIGIN).href, JSON.stringify(answer)).not.toContain('//evil.example')
+      // A NUL is not dropped by browsers: that one stays a (odd) path here.
+      if (!answer.includes('\u0000')) expect(stored, JSON.stringify(answer)).toBe('/home')
+    }
+    // Its own address in full is the same place as the path.
+    fetcher.mockResolvedValueOnce(authorizeAnswer())
+    const { GET } = createLedverySignInRoutes(config({ returnTo: () => ORIGIN + '/cars?make=audi#top' }))
+    const response = await GET(request('start', { query: { provider: 'google' } }), params('start'))
+    expect(cookieNamed(response, '__Host-sm-ledvery-return')).toContain(`=${encodeURIComponent('/cars?make=audi#top')};`)
+  })
+
+  it('takes the visitor id only from a page of the application', async () => {
+    const { GET } = createLedverySignInRoutes(config())
+    const kept = (response: Response) => cookieNamed(response, '__Host-sm-ledvery-visitor')
+    const start = (headers: Record<string, string>, cookies?: Record<string, string>) => {
+      fetcher.mockResolvedValueOnce(authorizeAnswer())
+      return GET(request('start', { query: { provider: 'google', visitor: VISITOR }, init: { headers }, cookies }), params('start'))
+    }
+    // A link on another site, a link in an email, an address typed in.
+    for (const headers of [
+      { 'sec-fetch-site': 'cross-site' },
+      { 'sec-fetch-site': 'same-site' },
+      { 'sec-fetch-site': 'none' },
+      {},
+      { referer: 'https://evil.example/page' },
+      { referer: 'https://www.example.com.evil.example/' },
+      { referer: 'not an address' },
+      // What the browser says wins over a referrer.
+      { 'sec-fetch-site': 'cross-site', referer: ORIGIN + '/sign-in' },
+    ] as Record<string, string>[]) {
+      expect(kept(await start(headers)), JSON.stringify(headers)).toContain('Max-Age=0')
+    }
+    // The application's own page, also in a browser that sends no fetch metadata.
+    for (const headers of [{ 'sec-fetch-site': 'same-origin' }, { referer: ORIGIN + '/sign-in?next=%2Fx' }] as Record<string, string>[]) {
+      expect(kept(await start(headers)), JSON.stringify(headers)).toContain(`=${VISITOR};`)
+    }
+    // The id the first leg stored is kept when a link from elsewhere names another.
+    const other = 'ffffffff-5b0a-4c57-9f3e-2a1c8f6b7d90'
+    fetcher.mockResolvedValueOnce(authorizeAnswer())
+    const restarted = await GET(
+      request('start', {
+        query: { provider: 'google', visitor: other },
+        init: { headers: { 'sec-fetch-site': 'cross-site' } },
+        cookies: { '__Host-sm-ledvery-visitor': VISITOR },
+      }),
+      params('start')
+    )
+    expect(kept(restarted)).toContain(`=${VISITOR};`)
   })
 
   it('uses the application rule for the return path when one is given', async () => {
@@ -355,15 +449,21 @@ describe('callback', () => {
       provider: 'google',
       next: '/creator/ana',
       fresh: '1',
-      visitor: VISITOR,
     })
+    // The visitor travels in its cookie, never in an address.
+    expect(cookieNamed(first, '__Host-sm-ledvery-visitor')).toContain(`=${VISITOR};`)
     expect(cookieNamed(first, '__Host-sm-ledvery-link')).toContain('Max-Age=0')
     expect(cookieNamed(first, 'sm_session')).toBeUndefined()
 
     // That start asks Ledvery to sign the person in again and remembers it did.
     fetcher.mockResolvedValueOnce(authorizeAnswer({ prompt: 'login' }))
+    // The browser arrives there by redirect from Ledvery's site.
     const again = await GET(
-      request('start', { query: Object.fromEntries(location(first).searchParams) }),
+      request('start', {
+        query: Object.fromEntries(location(first).searchParams),
+        init: { headers: { 'sec-fetch-site': 'cross-site' } },
+        cookies: { '__Host-sm-ledvery-visitor': VISITOR },
+      }),
       params('start')
     )
     expect(new URL(fetcher.mock.calls[1][0]).searchParams.get('prompt')).toBe('login')
@@ -547,6 +647,11 @@ describe('the sign-in page', () => {
     const store = (names: string[]) => ({ has: (name: string) => names.includes(name) })
     expect(ledveryLinkPending(store(['__Host-sm-ledvery-link']))).toBe(true)
     expect(ledveryLinkPending(store(['sm-ledvery-link']))).toBe(true)
+    // On a live site only the cookie another subdomain cannot set counts.
+    vi.stubEnv('NODE_ENV', 'production')
+    expect(ledveryLinkPending(store(['sm-ledvery-link']))).toBe(false)
+    expect(ledveryLinkPending(store(['__Host-sm-ledvery-link']))).toBe(true)
+    vi.unstubAllEnvs()
     expect(ledveryLinkPending(store(['sm_session', '__Host-sm-ledvery-state', 'sm-ledvery-return']))).toBe(false)
     expect(ledveryLinkPending(store([]))).toBe(false)
   })
