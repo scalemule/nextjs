@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.81
+
+- Republish of 0.1.80 built from source. The 0.1.80 package on npm was packed from a stale `dist/` and lacks `createLedverySignInRoutes`, `connectLedveryAccount` and `browserServices`; do not use it.
+
 ## 0.1.80
 
 - **An application can name extra services for its cookie-only data proxy.** With cookie-only sessions, browser data calls go through `<authProxyUrl>/client`, which forwards a fixed list of services (storage, photos, chat, billing and so on). An application whose pages call another gateway service, for example a dashboard that uses `/v1/agent-projects`, `/v1/workspaces` and `/v1/agents`, had to stay on `sessionMode: 'bearer'`, with the session token readable by JavaScript. Now it lists those services itself: `createAuthRoutes({ browserServices: ['agent-projects', 'workspaces', 'agents'] })`. The default is none, so nothing changes for an application that does not set it, and one application's list opens nothing for another.
