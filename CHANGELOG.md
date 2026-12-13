@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.82
+
+- **The "Secured by Ledvery" sign-in card.** `LedverySignInCard` from `@scalemule/nextjs` shows the buttons of `createLedverySignInRoutes` in one tray, with a lock, "Secured by" and the Ledvery logo on its top edge and one line under the buttons. Props: `methods` (shown in the order Google, Apple, Facebook, email; unknown names ignored), `theme` (`light` or `dark`), `surface` (the colour behind the card), `next`, `basePath`, `startHref`, `onSelect` (runs before the browser leaves; return `false` or throw to stay), `disabled`, `footnote`, `className`. Each button is a real link to the start route; the card adds the visitor id when the person picks one, as `startLedverySignIn` does, and shows which button is working. It styles itself (scoped class names and CSS variables) and needs none of the application's CSS. Render it from a client component.
+- **`getLedverySignInMethods({ clientId, issuer? })`** from `@scalemule/nextjs/server` reads which sign-in methods Ledvery offers for the client (`GET <issuer>/clients/<clientId>/sign-in-methods`, issuer default `SCALEMULE_LEDVERY_ISSUER`, else `https://api.ledvery.com`), so a change ScaleMule staff make shows within a minute. It keeps each client's answer for 30 seconds, waits at most 1.5 seconds, and never throws: on an error status, a network failure or timeout, or an unreadable answer it returns `['google', 'email']` and logs one warning per kind of failure until Ledvery answers again.
+- **The start route offers Apple by default.** `createLedverySignInRoutes` without `providers` now maps `provider=apple` to Ledvery's `apple_web` sign-in (the default is `{ google, apple, email }`). Ledvery has no Facebook sign-in yet: `provider=facebook` is refused like any unknown button (`error=unavailable`). Google and email work as before, and an application that passes its own `providers` is unchanged.
+
 ## 0.1.81
 
 - Republish of 0.1.80 built from source. The 0.1.80 package on npm was packed from a stale `dist/` and lacks `createLedverySignInRoutes`, `connectLedveryAccount` and `browserServices`; do not use it.

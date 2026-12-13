@@ -65,6 +65,9 @@ export type {
   LedverySignInErrorCode,
   LedveryUpstream,
 } from './ledvery-sign-in'
+export { getLedverySignInMethods, LEDVERY_FALLBACK_SIGN_IN_METHODS } from './ledvery-sign-in-methods'
+export type { LedverySignInMethodsOptions } from './ledvery-sign-in-methods'
+export type { LedverySignInMethod } from '../ledvery-methods'
 export type { LedveryRoutesConfig, LedverySessionData } from './ledvery'
 export {
   SM_LEDVERY_STATE_COOKIE,
