@@ -127,3 +127,19 @@ it('forwards the Photo and Video paths the SDK calls', async () => {
   }
   expect((await browserProxy(request('v1/vault/secrets'), ['v1', 'vault', 'secrets'], config)).status).toBe(404)
 })
+it('forwards the workspace and agent services an agent dashboard calls from the browser', async () => {
+  for (const path of ['v1/workspaces/mine', 'v1/agents', 'v1/agent-projects/p1/tasks']) {
+    fetcher.mockClear()
+    const response = await browserProxy(request(path), path.split('/'), config)
+    expect(response.status, path).toBe(200)
+    expect(fetcher.mock.calls[0][0].toString()).toBe(`https://api.example.com/${path}`)
+    expect(fetcher.mock.calls[0][1].headers.get('authorization')).toBe('Bearer cookie-secret')
+  }
+  // Services nobody listed stay closed, including near names.
+  for (const path of ['v1/agent-tools', 'v1/agent', 'v1/workspace/mine', 'v1/accounts/members', 'v1/admin/ledvery/first-party-clients']) {
+    fetcher.mockClear()
+    const response = await browserProxy(request(path), path.split('/'), config)
+    expect(response.status, path).toBe(404)
+    expect(fetcher).not.toHaveBeenCalled()
+  }
+})

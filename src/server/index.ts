@@ -58,6 +58,13 @@ export { createAuthRoutes, createAnalyticsRoutes } from './routes'
 export type { AuthRoutesConfig, AnalyticsRoutesConfig, AnalyticsTrackingGateConfig } from './routes'
 
 export { createLedveryRoutes, getLedverySession } from './ledvery'
+export { createLedverySignInRoutes, ledveryLinkPending } from './ledvery-sign-in'
+export type {
+  LedverySignInRoutesConfig,
+  LedverySignInResult,
+  LedverySignInErrorCode,
+  LedveryUpstream,
+} from './ledvery-sign-in'
 export type { LedveryRoutesConfig, LedverySessionData } from './ledvery'
 export {
   SM_LEDVERY_STATE_COOKIE,

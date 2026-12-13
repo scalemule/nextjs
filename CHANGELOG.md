@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.79
+
+- **Sign-in through Ledvery in one route file.** `createLedverySignInRoutes({ origin, clientId })` from `@scalemule/nextjs/server` gives an application "Continue with Google", "Continue with email" and (where it is set up) Apple through Ledvery, ending in the application's own ScaleMule session in HTTP-only cookies. Mount it at `app/api/auth/ledvery/[action]/route.ts`. It replaces the route each application wrote by hand: start, the return from Ledvery, and the connect step for a person who already has an account here (`LINK_REQUIRED`). The application needs only its `SCALEMULE_API_KEY`; it holds no Ledvery secret. See `docs/LEDVERY.md`.
+- **`startLedverySignIn(provider, { next })`** (and `ledverySignInUrl`) from `@scalemule/nextjs` begin that sign-in from a button and carry the visitor id, so an account made this way is credited to the visit that led to it.
+- **`connectLedveryAccount({ password })`** from `@scalemule/nextjs` finishes the connect step for a person who already has an account, and answers with a `status` the page shows (`signed_in`, `code_required`, `mfa_required`, `refused`, `expired`, ...).
+- **The browser data proxy forwards `workspaces`, `agents` and `agent-projects`.** An application whose pages call these services can now use cookie-only sessions (the default) instead of `sessionMode: 'bearer'`.
+- No change for applications that use none of these.
+
 ## 0.1.78
 
 - **A first-time visitor keeps one anonymous id.** On a first page load the provider's client and the auth proxy each resolved the visitor's anonymous id through their own storage adapter, and each minted one. The stored id won from the second page on, so the first page's analytics events carried an id the rest of the visit never used, and ad attribution counted one visitor twice. Fixed in `@scalemule/sdk` 0.0.87, which this release now depends on (the previous range resolved to 0.0.83 only).
