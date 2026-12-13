@@ -475,6 +475,23 @@ WebSocket ticket routing when server auth uses a dedicated cell gateway. The dat
 proxy uses only the publishable key plus the cookie session, rejects cross-origin
 requests, and never forwards a browser-supplied credential or internal header.
 
+The data proxy forwards a fixed list of services (storage, photos, videos, audio,
+chat, realtime, billing, flags, notifications, search, data, forms and a few more).
+If your pages call another gateway service, name it yourself; the default is none:
+
+```ts
+export const { GET, POST, PUT, PATCH, DELETE } = createAuthRoutes({
+  // The part after /v1/. Lower-case letters, digits and hyphens.
+  browserServices: ['agent-projects', 'workspaces', 'agents'],
+})
+```
+
+Name only what your pages call: every operation the gateway lets a signed-in
+person perform on a named service becomes reachable from your pages. `auth`,
+`admin`, `internal`, `vault`, `secrets`, `identity` and `ops` are always refused,
+and a refused or malformed name throws when the routes are created. A service
+that is not on either list answers 404 and is never forwarded.
+
 For an app directly behind an AWS ALB in append mode, set
 `createAuthRoutes({ clientContext: { trustedIpHeader: 'x-forwarded-for' } })`.
 This attests only the final ALB-added hop and ignores `X-Real-IP` and CDN headers.

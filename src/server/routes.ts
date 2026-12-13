@@ -34,7 +34,7 @@ import {
   type SessionCookieOptions,
 } from './cookies'
 import { validateCSRFToken } from './csrf'
-import { browserProxy, isSameOriginRequest } from './browser-proxy'
+import { browserProxy, isSameOriginRequest, resolveBrowserServices } from './browser-proxy'
 import { isSessionEndedError } from '../session-errors'
 
 // ============================================================================
@@ -50,6 +50,14 @@ export interface AuthRoutesConfig {
   publishableKey?: string
   /** Public gateway used by the browser SDK, including WebSocket tickets. */
   browserGatewayUrl?: string
+  /**
+   * Extra gateway services this application's own browser may reach through
+   * `<authProxyUrl>/client`, by the name after `/v1/` (for example
+   * `['agent-projects', 'workspaces', 'agents']`). Default: none. Name only
+   * what your pages call. A refused name (`auth`, `admin`, `internal`, ...) or
+   * a malformed one throws when the routes are created.
+   */
+  browserServices?: readonly string[]
   /** Explicit compatibility escape hatch. Cookie mode never returns session tokens. */
   sessionMode?: 'cookie' | 'bearer'
   /** Server client config (optional if using env vars) */
@@ -138,6 +146,9 @@ export function createAuthRoutes(config: AuthRoutesConfig = {}): {
   PATCH: RouteHandler
   PUT: RouteHandler
 } {
+  // Report a bad list when the route file loads (build or start-up), not on a
+  // visitor's first request.
+  resolveBrowserServices(config.browserServices)
   const sm = createServerClient(config.client)
   const cookieOptions = config.cookies || {}
   const sessionData = (user: { id: string }, token: string) => ({
