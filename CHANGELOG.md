@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.80
+
+- **An application can name extra services for its cookie-only data proxy.** With cookie-only sessions, browser data calls go through `<authProxyUrl>/client`, which forwards a fixed list of services (storage, photos, chat, billing and so on). An application whose pages call another gateway service, for example a dashboard that uses `/v1/agent-projects`, `/v1/workspaces` and `/v1/agents`, had to stay on `sessionMode: 'bearer'`, with the session token readable by JavaScript. Now it lists those services itself: `createAuthRoutes({ browserServices: ['agent-projects', 'workspaces', 'agents'] })`. The default is none, so nothing changes for an application that does not set it, and one application's list opens nothing for another.
+  - The same checks apply as for the built-in services: same-origin request, the application's publishable key, a signed-in cookie session, safe path segments, and only the publishable key plus the person's session are sent upstream.
+  - Names are the part after `/v1/`: lower-case letters, digits and hyphens. `auth`, `admin`, `internal`, `vault`, `secrets`, `identity` and `ops` are always refused (`REFUSED_BROWSER_SERVICES`). A refused or malformed name throws when the routes are created, so the mistake shows at build or start-up. If a bad list still reaches the proxy, every proxy call answers 503 `BROWSER_SERVICES_INVALID` and nothing is forwarded.
+  - Name only what your pages call: every operation the gateway lets a signed-in person perform on a named service becomes reachable from your pages. Export `PUT` from the auth catch-all route if your pages send `PUT`.
+- No other change.
+
 ## 0.1.79
 
 - **Sign-in through Ledvery in one route file.** `createLedverySignInRoutes({ origin, clientId })` from `@scalemule/nextjs/server` gives an application "Continue with Google", "Continue with email" and (where it is set up) Apple through Ledvery, ending in the application's own ScaleMule session in HTTP-only cookies. Mount it at `app/api/auth/ledvery/[action]/route.ts`. It replaces the route each application wrote by hand: start, the return from Ledvery, and the connect step for a person who already has an account here (`LINK_REQUIRED`). The application needs only its `SCALEMULE_API_KEY`; it holds no Ledvery secret. See `docs/LEDVERY.md`.

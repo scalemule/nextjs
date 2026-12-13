@@ -489,3 +489,26 @@ describe('register invitation token', () => {
     expect(mockRegister.mock.calls[1][0]).not.toHaveProperty('invitation_token')
   })
 })
+
+describe('browserServices on createAuthRoutes', () => {
+  it('refuses to create routes with a refused or malformed service name', () => {
+    for (const name of ['auth', 'admin', 'internal', 'vault', '../agents', 'Agents', 'agents/agents']) {
+      expect(() => createAuthRoutes({ browserServices: [name] }), name).toThrow(TypeError)
+    }
+    expect(() => createAuthRoutes({ browserServices: ['agent-projects', 'workspaces', 'agents'] })).not.toThrow()
+    expect(() => createAuthRoutes()).not.toThrow()
+  })
+
+  it('answers 404 through the catch-all for a service the application did not name', async () => {
+    const { GET, PUT } = createAuthRoutes({ publishableKey: 'sm_pb_test_app', browserServices: ['agents'] })
+    const call = (method: string, path: string[]) => new Request(`http://localhost:3000/api/auth/${path.join('/')}`, {
+      method, headers: { 'x-api-key': 'sm_pb_test_app', 'sec-fetch-site': 'same-origin' },
+    })
+    for (const path of [['client', 'v1', 'workspaces', 'mine'], ['client', 'v1', 'agents', '..', 'auth', 'login'], ['client', 'v1', 'auth', 'login']]) {
+      const response = await GET(call('GET', path), { params: Promise.resolve({ scalemule: path }) })
+      expect(response.status, path.join('/')).toBe(404)
+    }
+    const put = ['client', 'v1', 'workspaces', 'w1']
+    expect((await PUT(call('PUT', put), { params: Promise.resolve({ scalemule: put }) })).status).toBe(404)
+  })
+})

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 const session = vi.hoisted(() => vi.fn())
 vi.mock('./cookies', async importOriginal => ({ ...await importOriginal<typeof import('./cookies')>(), getSession: session }))
-import { browserProxy } from './browser-proxy'
+import { browserProxy, resolveBrowserServices, REFUSED_BROWSER_SERVICES } from './browser-proxy'
 const config = { publishableKey: 'sm_pb_test_app', client: { gatewayUrl: 'https://api.example.com' }, cookies: { secure: true } }
 const fetcher = vi.fn()
 function request(path = 'v1/storage/files', extra: RequestInit = {}) {
@@ -126,4 +126,91 @@ it('forwards the Photo and Video paths the SDK calls', async () => {
     expect(fetcher.mock.calls[0][0].toString()).toBe(`https://api.example.com/${path}`)
   }
   expect((await browserProxy(request('v1/vault/secrets'), ['v1', 'vault', 'secrets'], config)).status).toBe(404)
+})
+
+describe('per-application browser services', () => {
+  const appServices = ['agent-projects', 'workspaces', 'agents'] as const
+  const appConfig = { ...config, browserServices: appServices }
+
+  it('keeps the extra services closed unless the application names them', async () => {
+    for (const path of ['v1/agent-projects/projects', 'v1/workspaces/mine', 'v1/agents/agents']) {
+      expect((await browserProxy(request(path), path.split('/'), config)).status, path).toBe(404)
+      expect((await browserProxy(request(path), path.split('/'), { ...config, browserServices: [] })).status, path).toBe(404)
+    }
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('forwards a named service with the publishable key and the cookie session only', async () => {
+    const response = await browserProxy(
+      request('v1/agent-projects/projects?container_id=c1', { headers: { Authorization: 'Bearer injected', 'x-app-id': 'other-tenant', 'x-sm-internal-token': 'forged', 'x-sm-workspace-id': 'ws-1' } }),
+      ['v1', 'agent-projects', 'projects'], appConfig)
+    expect(response.status).toBe(200)
+    const [url, init] = fetcher.mock.calls[0]
+    expect(url.toString()).toBe('https://api.example.com/v1/agent-projects/projects?container_id=c1')
+    expect(init.headers.get('x-api-key')).toBe(config.publishableKey)
+    expect(init.headers.get('authorization')).toBe('Bearer cookie-secret')
+    expect(init.headers.get('x-sm-workspace-id')).toBe('ws-1')
+    for (const name of ['cookie', 'x-app-id', 'x-sm-internal-token']) expect(init.headers.has(name)).toBe(false)
+  })
+
+  it('forwards every method the dashboard uses, PUT included', async () => {
+    for (const method of ['POST', 'PATCH', 'PUT', 'DELETE']) {
+      fetcher.mockClear()
+      const response = await browserProxy(request('v1/workspaces/w1', { method, body: '{}', headers: { 'content-type': 'application/json' } }), ['v1', 'workspaces', 'w1'], appConfig)
+      expect(response.status, method).toBe(200)
+      expect(fetcher.mock.calls[0][1].method).toBe(method)
+    }
+  })
+
+  it('applies the same origin, key and session checks to a named service', async () => {
+    for (const headers of [{ 'sec-fetch-site': 'cross-site', origin: 'https://attacker.example' }, { 'x-api-key': 'sm_pb_other_app' }, { 'x-api-key': '' }] as Record<string, string>[]) {
+      expect((await browserProxy(request('v1/agents/agents', { headers }), ['v1', 'agents', 'agents'], appConfig)).status).toBe(403)
+    }
+    session.mockResolvedValue(null)
+    expect((await browserProxy(request('v1/agents/agents'), ['v1', 'agents', 'agents'], appConfig)).status).toBe(401)
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('refuses path traversal out of a named service', async () => {
+    const attempts = [
+      ['v1', 'agents', '..', 'auth', 'login'], ['v1', 'agents', '..', '..', 'internal', 'x'], ['v1', 'agents', '../auth/login'],
+      ['v1', 'agents', '..%2Fauth%2Flogin'], ['v1', 'agents', '%2e%2e', 'vault'], ['v1', 'agents', '.', 'agents'], ['v1', 'agents', ''],
+      ['v1', 'agents', 'a\\b'], ['v1', 'agents', 'a\u0000b'], ['v1', '..', 'agents'], ['v1', 'Agents', 'agents'], ['v1', 'agents-internal', 'x'],
+      ['v2', 'agents', 'agents'], ['agents', 'agents'],
+    ]
+    for (const path of attempts) {
+      expect((await browserProxy(request(), path, appConfig)).status, path.join('/')).toBe(404)
+    }
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('does not open session-issuing auth routes or a service that was not named', async () => {
+    for (const path of [['v1', 'auth', 'login'], ['v1', 'auth', 'register'], ['v1', 'agent-models', 'tenant-keys'], ['v1', 'vault', 'secrets'], ['v1', 'identity', 'api-keys']]) {
+      expect((await browserProxy(request(undefined, { method: 'POST' }), path, appConfig)).status, path.join('/')).toBe(404)
+    }
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('throws on a refused or malformed name', () => {
+    for (const name of REFUSED_BROWSER_SERVICES) expect(() => resolveBrowserServices([name]), name).toThrow(/never available/)
+    for (const name of ['auth', 'admin', 'internal']) expect(REFUSED_BROWSER_SERVICES.has(name)).toBe(true)
+    for (const name of ['Agents', 'agents/..', '../auth', 'agents/agents', 'agents ', '', '-agents', 'agents-', 'a--b', 'agents%2f', 'агенты', 'a'.repeat(65), '*', 'v1/agents']) {
+      expect(() => resolveBrowserServices([name]), JSON.stringify(name)).toThrow(TypeError)
+    }
+    expect(() => resolveBrowserServices([42 as unknown as string])).toThrow(TypeError)
+    expect(() => resolveBrowserServices('agents' as unknown as string[])).toThrow(TypeError)
+    expect(() => resolveBrowserServices(Array.from({ length: 17 }, (_, i) => `svc-${i}`))).toThrow(/at most/)
+    expect([...resolveBrowserServices(appServices)]).toEqual([...appServices])
+    expect(resolveBrowserServices(undefined).size).toBe(0)
+  })
+
+  it('answers 503 and forwards nothing when the list is invalid', async () => {
+    const bad = { ...config, browserServices: ['agents', 'auth'] }
+    for (const path of [['v1', 'agents', 'agents'], ['v1', 'auth', 'login'], ['v1', 'storage', 'files']]) {
+      const response = await browserProxy(request(), path, bad)
+      expect(response.status, path.join('/')).toBe(503)
+      expect((await response.json()).error.code).toBe('BROWSER_SERVICES_INVALID')
+    }
+    expect(fetcher).not.toHaveBeenCalled()
+  })
 })

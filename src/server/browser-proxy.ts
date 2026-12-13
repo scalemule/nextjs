@@ -9,6 +9,21 @@ export interface BrowserProxyConfig {
   publishableKey?: string
   /** Must match the browser realtime gateway so tickets use the same Redis pool. */
   browserGatewayUrl?: string
+  /**
+   * Extra gateway services this application's own browser may reach through
+   * the cookie proxy, by the name after `/v1/` (for example
+   * `['agent-projects', 'workspaces', 'agents']`). Default: none.
+   *
+   * Name only the services your pages call. Every operation the gateway lets a
+   * signed-in person perform on a named service becomes reachable from your
+   * pages, so a script injected into a page could call it too. The same
+   * same-origin, publishable-key and session checks apply as for the built-in
+   * services. Names are lower-case letters, digits and hyphens; `auth`,
+   * `admin`, `internal` and the other names in `REFUSED_BROWSER_SERVICES` are
+   * always refused, and a refused or malformed name is a configuration error
+   * (it throws), never a silently ignored entry.
+   */
+  browserServices?: readonly string[]
 }
 
 function error(code: string, status: number): Response {
@@ -39,6 +54,43 @@ export function isSameOriginRequest(request: Request): boolean {
 // that consume credentials and set cookies without returning session tokens.
 // The SDK calls Photo and Video at /v1/photos and /v1/videos; the singular names are kept for older callers.
 const SERVICES = new Set(['storage', 'photo', 'photos', 'video', 'videos', 'audio', 'media', 'tts', 'social', 'chat', 'realtime', 'money', 'billing', 'flags', 'notifications', 'search', 'presence', 'conference', 'gallop', 'data', 'forms', 'preferences', 'feedback', 'referrals'])
+
+/**
+ * Never reachable through the browser proxy, whatever an application lists in
+ * `browserServices`. `auth` has its own allow-list below (its other routes
+ * issue session tokens); the rest administer the platform or hold credentials.
+ */
+export const REFUSED_BROWSER_SERVICES: ReadonlySet<string> = new Set(['auth', 'admin', 'internal', 'vault', 'secrets', 'identity', 'ops'])
+const BROWSER_SERVICE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const MAX_BROWSER_SERVICES = 16
+const NO_BROWSER_SERVICES: ReadonlySet<string> = new Set()
+const checkedBrowserServices = new WeakMap<readonly string[], ReadonlySet<string>>()
+
+/**
+ * Validate an application's `browserServices` list and return it as a set.
+ * Throws on anything that is not a plain service name, so a mistake stops the
+ * route from being created instead of quietly widening or narrowing the proxy.
+ */
+export function resolveBrowserServices(names: readonly string[] | undefined): ReadonlySet<string> {
+  if (names === undefined) return NO_BROWSER_SERVICES
+  const known = checkedBrowserServices.get(names)
+  if (known) return known
+  if (!Array.isArray(names)) throw new TypeError('[ScaleMule] browserServices must be an array of service names')
+  if (names.length > MAX_BROWSER_SERVICES) throw new TypeError(`[ScaleMule] browserServices accepts at most ${MAX_BROWSER_SERVICES} names`)
+  const services = new Set<string>()
+  for (const name of names) {
+    if (typeof name !== 'string' || name.length > 64 || !BROWSER_SERVICE_NAME.test(name)) {
+      throw new TypeError('[ScaleMule] browserServices: each name is the part after /v1/ in lower-case letters, digits and hyphens (for example "agent-projects")')
+    }
+    if (REFUSED_BROWSER_SERVICES.has(name)) {
+      throw new TypeError(`[ScaleMule] browserServices: "${name}" is never available through the browser proxy`)
+    }
+    services.add(name)
+  }
+  checkedBrowserServices.set(names, services)
+  return services
+}
+
 const AUTH_ROUTES = new Set([
   'GET me', 'GET mfa/status', 'GET oauth/providers',
   'PATCH profile', 'POST change-password', 'POST change-email', 'POST delete-account', 'POST export-data',
@@ -80,7 +132,12 @@ export async function browserProxy(request: Request, path: string[], config: Bro
   if (request.headers.get('x-api-key') !== key) return error('CSRF_ERROR', 403)
   const authOperation = `${request.method} ${path.slice(2).join('/')}`
   const authRoute = path[1] === 'auth' && (AUTH_ROUTES.has(authOperation) || (request.method === 'DELETE' && path[2] === 'oauth' && path[3] === 'providers' && path.length === 5))
-  if (path[0] !== 'v1' || !(SERVICES.has(path[1]) || authRoute) || path.some(part => !part || part === '.' || part === '..' || /[\\/%\u0000-\u001f]/.test(part))) return error('NOT_FOUND', 404)
+  // A bad list is a deployment mistake: answer 503 for every proxy call rather
+  // than forward with a list nobody reviewed. createAuthRoutes reports it at
+  // start-up, so this is the second line.
+  let appServices: ReadonlySet<string>
+  try { appServices = resolveBrowserServices(config.browserServices) } catch { return error('BROWSER_SERVICES_INVALID', 503) }
+  if (path[0] !== 'v1' || !(SERVICES.has(path[1]) || appServices.has(path[1]) || authRoute) || path.some(part => !part || part === '.' || part === '..' || /[\\/%\u0000-\u001f]/.test(part))) return error('NOT_FOUND', 404)
   const session = await getSession({ allowBearer: false })
   if (!session && !(authRoute && PUBLIC_AUTH_ROUTES.has(authOperation)) && !PUBLIC_DATA_ROUTES.has(`${request.method} ${path.slice(1).join('/')}`)) return error('UNAUTHORIZED', 401)
   const gateway = resolveGatewayUrl({ apiKey: key, ...config.client, gatewayUrl: config.browserGatewayUrl || process.env.NEXT_PUBLIC_SCALEMULE_GATEWAY_URL || config.client?.gatewayUrl })
