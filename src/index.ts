@@ -96,6 +96,10 @@ export { FeedbackWidget } from './components/FeedbackWidget'
 export type { FeedbackWidgetProps } from './components/FeedbackWidget'
 export { VoteButton } from './components/VoteButton'
 export type { VoteButtonProps, VoteButtonClassNames } from './components/VoteButton'
+export { LedverySignInCard } from './components/LedverySignInCard'
+export type { LedverySignInCardProps } from './components/LedverySignInCard'
+export { LEDVERY_SIGN_IN_METHODS } from './ledvery-methods'
+export type { LedverySignInMethod } from './ledvery-methods'
 export { RegisterHoneypot, useHoneypot } from './components/RegisterHoneypot'
 export type {
   RegisterHoneypotProps,

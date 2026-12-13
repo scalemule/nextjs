@@ -166,7 +166,7 @@ let pageClient: { ensureAnonymousId?: () => Promise<string> } | null = null
  * storage adapter, and once a value is present subsequent calls just hit
  * the canonical-read path.
  */
-async function getProxyAnonymousId(): Promise<string | undefined> {
+export async function getProxyAnonymousId(): Promise<string | undefined> {
   // The provider's client holds the id the page's analytics events carry.
   // Ask it first, so the auth proxy names the same visitor whatever store
   // the app gave the provider.

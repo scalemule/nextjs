@@ -18,22 +18,31 @@ export const { GET, POST } = createLedverySignInRoutes({
   origin: 'https://www.example.com',   // your public origin
   clientId: 'example-web',             // your Ledvery client id
   signInPath: '/sign-in',              // your sign-in page
-  // providers: { google: 'google', email: 'scalemule_consumer' },  // the default buttons
+  // providers: { google: 'google', apple: 'apple_web', email: 'scalemule_consumer' },  // the default buttons
   // cookies: { ... },                 // the same options you give createAuthRoutes
 })
 ```
 
 ```tsx
-// a button on your sign-in page
+// the buttons on your sign-in page: the "Secured by Ledvery" card (from 0.1.82)
+import { LedverySignInCard } from '@scalemule/nextjs'
+import { getLedverySignInMethods } from '@scalemule/nextjs/server'
+
+const methods = await getLedverySignInMethods({ clientId: 'example-web' })   // in the page's server component
+<LedverySignInCard methods={methods} next="/dashboard" />                     // in a client component
+
+// or buttons of your own
 import { startLedverySignIn } from '@scalemule/nextjs'
 
 <button onClick={() => startLedverySignIn('google', { next: '/dashboard' })}>Continue with Google</button>
 <button onClick={() => startLedverySignIn('email', { next: '/dashboard' })}>Continue with email</button>
 ```
 
+`getLedverySignInMethods` reads which methods ScaleMule staff switched on for the client (Ledvery's public `GET /clients/<clientId>/sign-in-methods`), keeps the answer 30 seconds, and answers `['google', 'email']` when Ledvery cannot say. The card shows only those, in the order Google, Apple, Facebook, email. See the README for its props. Ledvery has no Facebook sign-in yet, and the start route refuses `provider=facebook` (`error=unavailable`).
+
 | Method | Path | What it does |
 |--------|------|--------------|
-| GET | `/api/auth/ledvery/start?provider=&next=` | Sends the person to Ledvery. `provider` is one of your button names. |
+| GET | `/api/auth/ledvery/start?provider=&next=` | Sends the person to Ledvery. `provider` is one of your button names (default `google`, `apple`, `email`). |
 | GET | `/api/auth/ledvery/callback` | Ledvery returns the person here. Sets the session cookies and goes to `next`. |
 | POST | `/api/auth/ledvery/link` | The connect step (below). JSON `{ password, mfa_code?, challenge_code?, challenge_token? }`. |
 

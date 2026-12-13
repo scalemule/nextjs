@@ -119,9 +119,27 @@ describe('start', () => {
     expect(location(byDefault).searchParams.get('upstream')).toBe('scalemule_consumer')
   })
 
+  it('offers Google, Apple and email by default, each with its Ledvery upstream', async () => {
+    const { GET } = createLedverySignInRoutes(config())
+    for (const [provider, upstream] of [
+      ['google', 'google'],
+      ['apple', 'apple_web'],
+      ['email', 'scalemule_consumer'],
+    ]) {
+      fetcher.mockResolvedValueOnce(authorizeAnswer({ upstream }))
+      const response = await GET(request('start', { query: { provider, next: '/a' } }), params('start'))
+      expect(location(response).origin + location(response).pathname, provider).toBe('https://api.ledvery.com/authorize')
+      expect(new URL(fetcher.mock.calls[fetcher.mock.calls.length - 1][0]).searchParams.get('upstream')).toBe(upstream)
+      expect(cookieNamed(response, '__Host-sm-ledvery-provider')).toContain(`=${provider};`)
+    }
+    // Google stays the button used when none is named.
+    fetcher.mockResolvedValueOnce(authorizeAnswer())
+    expect(location(await GET(request('start'), params('start'))).searchParams.get('upstream')).toBe('google')
+  })
+
   it('refuses a button the application does not offer without calling Auth', async () => {
     const { GET } = createLedverySignInRoutes(config())
-    for (const provider of ['apple', 'scalemule_consumer', 'constructor', '__proto__', 'Google', 'гугл', '谷歌😀']) {
+    for (const provider of ['facebook', 'Facebook', 'apple_web', 'scalemule_consumer', 'constructor', '__proto__', 'Google', 'гугл', '谷歌😀']) {
       const response = await GET(request('start', { query: { provider, next: '/a' } }), params('start'))
       expect(location(response).pathname, provider).toBe('/sign-in')
       expect(location(response).searchParams.get('error')).toBe('unavailable')

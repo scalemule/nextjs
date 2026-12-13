@@ -69,6 +69,56 @@ clears the browser session and removes the reset token from the URL. The backend
 invalidates other sessions and grants one subsequent password login relief from soft
 risk checks for 30 minutes; it does not bypass enrolled MFA or account suspension.
 
+## Sign-in through Ledvery: the "Secured by Ledvery" card
+
+`createLedverySignInRoutes` (see [`docs/LEDVERY.md`](./docs/LEDVERY.md)) signs people in through Ledvery
+with Google, Apple or email and ends in your application's own session. The card is its buttons:
+
+```tsx
+// app/sign-in/page.tsx (server component)
+import { getLedverySignInMethods } from '@scalemule/nextjs/server'
+import SignInButtons from './SignInButtons'
+
+export const dynamic = 'force-dynamic'
+
+export default async function SignInPage() {
+  // Which methods ScaleMule staff switched on for this client; kept 30 s, never throws.
+  const methods = await getLedverySignInMethods({ clientId: 'example-web' })
+  return <SignInButtons methods={methods} />
+}
+```
+
+```tsx
+// app/sign-in/SignInButtons.tsx
+'use client'
+import { LedverySignInCard, type LedverySignInMethod } from '@scalemule/nextjs'
+
+export default function SignInButtons({ methods }: { methods: LedverySignInMethod[] }) {
+  return (
+    <LedverySignInCard
+      methods={methods}            // shown as Google, Apple, Facebook, email
+      next="/dashboard"            // default: the current page
+      theme="light"                // or "dark"
+      surface="#FFFFFF"            // the colour behind the card
+      onSelect={(method) => track('sign_in_started', { method })}  // runs before the browser leaves
+    />
+  )
+}
+```
+
+- Each button is a link to `<basePath>/start?provider=<method>&next=<next>` (`basePath` default `/api/auth/ledvery`,
+  or pass `startHref(method)`). When the person picks one, the card runs `onSelect` (return `false` or throw to stay),
+  adds the visitor id so a new account is credited to the visit, and sends the browser on.
+- `disabled` turns every button off. `footnote` replaces the line under the buttons (`null` for none); by default it
+  says that Google (and Apple, when shown) will ask the person to continue to Ledvery.
+- The card styles itself and needs none of your CSS; it takes the page's font. Render it from a client component.
+- `getLedverySignInMethods({ clientId, issuer? })` reads Ledvery's public
+  `GET /clients/<clientId>/sign-in-methods` (`issuer` default `SCALEMULE_LEDVERY_ISSUER`, else `https://api.ledvery.com`).
+  When Ledvery does not answer within 1.5 s, answers an error or something unreadable, it returns `['google', 'email']`
+  and logs one warning per kind of failure.
+- The start route maps `apple` to Ledvery's Apple sign-in by default. Ledvery has no Facebook sign-in yet:
+  `provider=facebook` returns the person to the sign-in page with `error=unavailable`.
+
 ## Environment Variables
 
 ```bash

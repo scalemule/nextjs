@@ -18,6 +18,8 @@
  * holds no Ledvery secret.
  *
  * - `GET  <basePath>/start?provider=google&next=/path` begins a sign-in.
+ *   `provider` is `google`, `apple` or `email` by default (see `providers`);
+ *   any other name, `facebook` included, returns the person with `unavailable`.
  * - `GET  <basePath>/callback` is where Ledvery returns the person.
  * - `POST <basePath>/link` connects an account the person made here before,
  *   after Auth answered `LINK_REQUIRED`: JSON `{ password, mfa_code?,
@@ -55,7 +57,9 @@ export interface LedverySignInRoutesConfig {
   clientId: string
   /**
    * Buttons the application offers: its own name for each, and the Ledvery
-   * upstream behind it. Default `{ google: 'google', email: 'scalemule_consumer' }`.
+   * upstream behind it. Default
+   * `{ google: 'google', apple: 'apple_web', email: 'scalemule_consumer' }`,
+   * the names `LedverySignInCard` uses. Ledvery has no Facebook sign-in yet.
    */
   providers?: Record<string, LedveryUpstream>
   /** Where these routes are mounted. Default `/api/auth/ledvery`. */
@@ -106,7 +110,11 @@ interface AuthAnswer {
   error?: { code?: string; message?: string }
 }
 
-const DEFAULT_PROVIDERS: Record<string, LedveryUpstream> = { google: 'google', email: 'scalemule_consumer' }
+const DEFAULT_PROVIDERS: Record<string, LedveryUpstream> = {
+  google: 'google',
+  apple: 'apple_web',
+  email: 'scalemule_consumer',
+}
 const UPSTREAMS: readonly string[] = ['google', 'scalemule_consumer', 'apple_web']
 const FLOW_SECONDS = 600
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
