@@ -190,6 +190,110 @@ async function getProxyAnonymousId(): Promise<string | undefined> {
   }
 }
 
+export interface LedverySignInStartOptions {
+  /** Where the person lands after signing in (a path on this site). */
+  next?: string
+  /** Where `createLedverySignInRoutes` is mounted. Default `/api/auth/ledvery`. */
+  basePath?: string
+}
+
+/**
+ * The address that begins a Ledvery sign-in with one of the application's
+ * buttons (`provider` is a key of `providers` in `createLedverySignInRoutes`).
+ * It carries the visitor id, so an account made by this sign-in is credited to
+ * the visit that led to it.
+ */
+export async function ledverySignInUrl(provider: string, options: LedverySignInStartOptions = {}): Promise<string> {
+  const query = new URLSearchParams({ provider })
+  if (options.next) query.set('next', options.next)
+  const visitor = await getProxyAnonymousId()
+  if (visitor) query.set('visitor', visitor)
+  return `${(options.basePath ?? '/api/auth/ledvery').replace(/\/+$/, '')}/start?${query}`
+}
+
+/** Send the browser to Ledvery to sign in with one of the application's buttons. */
+export async function startLedverySignIn(provider: string, options: LedverySignInStartOptions = {}): Promise<void> {
+  window.location.assign(await ledverySignInUrl(provider, options))
+}
+
+/** What the person typed on the connect step (`?link=1` on the sign-in page). */
+export interface LedveryLinkInput {
+  /** The password of the account they already have in this application. */
+  password: string
+  /** The 6-digit code ScaleMule emailed, after a `code_required` answer. */
+  emailCode?: string
+  /** The `emailCodeToken` of that `code_required` answer. */
+  emailCodeToken?: string
+  /** An authenticator or backup code, after an `mfa_required` answer. */
+  mfaCode?: string
+}
+
+export type LedveryLinkOutcome =
+  /** Connected and signed in: load `next` in full. */
+  | { status: 'signed_in'; next: string }
+  /** ScaleMule emailed a code: ask for it and send again with `emailCodeToken`. */
+  | { status: 'code_required'; emailCodeToken: string }
+  /** The account has a second step: ask for its code and send again. */
+  | { status: 'mfa_required' }
+  /** Wrong password or code. */
+  | { status: 'refused' }
+  /** The connect step ended: start the sign-in again. */
+  | { status: 'expired' }
+  /** Someone signed in here in another tab: load the page again. */
+  | { status: 'account_changed' }
+  /** Too many tries: wait before trying again. */
+  | { status: 'rate_limited' }
+  /** ScaleMule or the network could not be reached. */
+  | { status: 'unavailable' }
+
+/**
+ * Finish the connect step of a Ledvery sign-in: the person proves the account
+ * they already have here is theirs, and from then on signs in through Ledvery.
+ * Never throws; the answer says what to show.
+ */
+export async function connectLedveryAccount(
+  input: LedveryLinkInput,
+  options: Pick<LedverySignInStartOptions, 'basePath'> = {}
+): Promise<LedveryLinkOutcome> {
+  const basePath = (options.basePath ?? '/api/auth/ledvery').replace(/\/+$/, '')
+  let response: Response
+  try {
+    response = await fetch(basePath + '/link', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        password: input.password,
+        mfa_code: input.mfaCode || undefined,
+        challenge_code: input.emailCode || undefined,
+        challenge_token: input.emailCodeToken || undefined,
+      }),
+    })
+  } catch {
+    return { status: 'unavailable' }
+  }
+  const answer = (await response.json().catch(() => ({}))) as {
+    success?: boolean
+    code?: string
+    challenge_token?: string
+    data?: { next?: string }
+    error?: { code?: string }
+  }
+  if (response.ok && answer.success !== false && typeof answer.data?.next === 'string') {
+    return { status: 'signed_in', next: answer.data.next }
+  }
+  const code = answer.code ?? answer.error?.code
+  if (code === 'LOGIN_CHALLENGE_REQUIRED' && typeof answer.challenge_token === 'string') {
+    return { status: 'code_required', emailCodeToken: answer.challenge_token }
+  }
+  if (code === 'MFA_REQUIRED') return { status: 'mfa_required' }
+  if (code === 'LINK_EXPIRED') return { status: 'expired' }
+  if (code === 'ACCOUNT_CHANGED') return { status: 'account_changed' }
+  if (response.status === 429) return { status: 'rate_limited' }
+  if (code === 'UNAVAILABLE' || response.status >= 500) return { status: 'unavailable' }
+  return { status: 'refused' }
+}
+
 /**
  * Helper to make a fetch call to the auth proxy and parse the response.
  * Returns the parsed response in { success, data, error } format.

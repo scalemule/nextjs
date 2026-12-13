@@ -33,6 +33,29 @@ describe('validateSafeRedirect', () => {
     expect(validateSafeRedirect('/\\evil.example.com')).toBe('/');
   });
 
+  it('rejects paths a browser would resolve to another site', () => {
+    // URL parsers drop tabs and line breaks and read a backslash as a slash.
+    for (const input of [
+      '/\t/evil.example',
+      '/\n/evil.example',
+      '/\r/evil.example',
+      '/\t\\evil.example',
+      '/\r\\evil.example',
+      '/a\\..\\..//evil.example',
+      '/\u0000/evil.example',
+      '/x\u007f',
+      'https://allowed.example\t.evil.example/',
+    ]) {
+      const answer = validateSafeRedirect(input, { defaultPath: '/home', allowedOrigins: ['https://allowed.example'] });
+      expect(answer, JSON.stringify(input)).toBe('/home');
+      expect(new URL(answer, 'https://www.example.com').origin).toBe('https://www.example.com');
+    }
+    // Ordinary paths keep working, with other alphabets and encoded characters.
+    for (const input of ['/creator/ana?tab=posts#top', '/поиск?q=котики', '/搜索/结果', '/a%09b', '/emoji/😀']) {
+      expect(validateSafeRedirect(input)).toBe(input);
+    }
+  });
+
   it('rejects javascript: and data: schemes', () => {
     expect(validateSafeRedirect('javascript:alert(1)')).toBe('/');
     expect(validateSafeRedirect('JAVASCRIPT:alert(1)')).toBe('/');

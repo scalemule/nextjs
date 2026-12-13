@@ -1,6 +1,60 @@
-# Ledvery OIDC Integration for @scalemule/nextjs
+# Ledvery sign-in for @scalemule/nextjs
 
-Drop-in OIDC integration for Next.js apps that use Ledvery as an identity provider.
+There are two ways to use Ledvery. A ScaleMule application (one with a `SCALEMULE_API_KEY`) uses the first.
+
+## Sign-in for a ScaleMule application: `createLedverySignInRoutes`
+
+People sign in at Ledvery with Google, the shared email account or Apple, and come back signed in to **your application's own ScaleMule account**, with the session in HTTP-only cookies. Your server talks to ScaleMule Auth with its API key; it never holds a Ledvery secret.
+
+Before you start, ScaleMule staff register the application's Ledvery client and its callback `https://<your site>/api/auth/ledvery/callback`.
+
+```ts
+// app/api/auth/ledvery/[action]/route.ts
+import { createLedverySignInRoutes } from '@scalemule/nextjs/server'
+
+export const dynamic = 'force-dynamic'
+
+export const { GET, POST } = createLedverySignInRoutes({
+  origin: 'https://www.example.com',   // your public origin
+  clientId: 'example-web',             // your Ledvery client id
+  signInPath: '/sign-in',              // your sign-in page
+  // providers: { google: 'google', email: 'scalemule_consumer' },  // the default buttons
+  // cookies: { ... },                 // the same options you give createAuthRoutes
+})
+```
+
+```tsx
+// a button on your sign-in page
+import { startLedverySignIn } from '@scalemule/nextjs'
+
+<button onClick={() => startLedverySignIn('google', { next: '/dashboard' })}>Continue with Google</button>
+<button onClick={() => startLedverySignIn('email', { next: '/dashboard' })}>Continue with email</button>
+```
+
+| Method | Path | What it does |
+|--------|------|--------------|
+| GET | `/api/auth/ledvery/start?provider=&next=` | Sends the person to Ledvery. `provider` is one of your button names. |
+| GET | `/api/auth/ledvery/callback` | Ledvery returns the person here. Sets the session cookies and goes to `next`. |
+| POST | `/api/auth/ledvery/link` | The connect step (below). JSON `{ password, mfa_code?, challenge_code?, challenge_token? }`. |
+
+**What your sign-in page must handle**
+
+- `?error=<code>&next=<path>`: show a message and the buttons again. Codes: `unavailable` (try again), `expired` (the sign-in took too long or began in another browser), `cancelled` (the person closed Ledvery), `denied` (the account may not sign in), `mfa_required` (the account has a second step; sign in with its password).
+- `?link=1`: the address already has an account in your application that Ledvery is not connected to yet. Show this step only when `ledveryLinkPending(await cookies())` (from `@scalemule/nextjs/server`) is true. Ask for that account's password and call `connectLedveryAccount({ password })` from `@scalemule/nextjs`. It never throws; its `status` says what to show:
+  - `signed_in`: load `next` in full (`window.location.assign(next)`).
+  - `code_required`: ScaleMule emailed a 6-digit code because the address was never confirmed. Ask for it and call again with `emailCode` and the `emailCodeToken` you were given.
+  - `mfa_required`: ask for the authenticator or backup code and call again with `mfaCode`.
+  - `refused`: wrong password or code. `expired`: start the sign-in again. `account_changed`: someone signed in here in another tab. `rate_limited`, `unavailable`: try later.
+  - Offer "Forgot password?" on this step; a new password works here.
+- A person whose account was made with "Continue with Google" directly is recognised by the same Google account and is not shown this step. If they were signed in at Ledvery more than ten minutes ago, the routes send them through Google once more first (ScaleMule answers `LINK_REQUIRED` with the method `sign_in_again`); you do nothing for this.
+
+`onSignedIn({ userId, isNewUser, isNewLink, provider }, request)` runs after the session is set, for your own follow-up. A failure there does not undo the sign-in. It may return `{ cookies: ['name=value; Path=/; Max-Age=600'] }` to send cookies of your own with the answer, for example so the next page can report a new sign-up to your analytics.
+
+`next` accepts same-origin paths only; pass `returnTo` for a stricter rule.
+
+## Ledvery as a plain OpenID Connect provider: `createLedveryRoutes`
+
+Drop-in OIDC integration for Next.js apps that use Ledvery as an identity provider and keep a Ledvery session of their own (no ScaleMule account behind it).
 
 For the full Ledvery guide set, see:
 https://github.com/scalemule/ledvery/tree/main/docs

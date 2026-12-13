@@ -46,6 +46,8 @@ export type { ScaleMuleProviderProps } from './provider'
 
 // Hooks
 export { useAuth } from './hooks/useAuth'
+export { connectLedveryAccount, ledverySignInUrl, startLedverySignIn } from './hooks/useAuth'
+export type { LedveryLinkInput, LedveryLinkOutcome, LedverySignInStartOptions } from './hooks/useAuth'
 export { useBilling } from './hooks/useBilling'
 export { useContent } from './hooks/useContent'
 export { useAudio } from './hooks/useAudio'
