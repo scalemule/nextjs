@@ -100,7 +100,7 @@ const CSS = `
 .sm-ledvery-card{box-sizing:border-box;width:100%;min-width:0;padding-top:14px}
 .sm-ledvery-card *,.sm-ledvery-card *::before,.sm-ledvery-card *::after{box-sizing:border-box}
 .sm-ledvery-card__tray{position:relative;margin:0;border:1px solid var(--sm-lc-border);border-radius:22px;background:var(--sm-lc-tray);padding:26px 16px 16px;box-shadow:inset 0 0 0 4px var(--sm-lc-ring)}
-.sm-ledvery-card__notch{position:absolute;top:-15px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;margin:0;padding:0 12px;background:var(--sm-lc-surface);white-space:nowrap}
+.sm-ledvery-card__notch{position:absolute;top:-15px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;margin:0;padding:0 12px;background:linear-gradient(to bottom,var(--sm-lc-surface) 0 15px,var(--sm-lc-tray) 15px 100%);white-space:nowrap}
 .sm-ledvery-card__lock{display:block;flex:none}
 .sm-ledvery-card__secured{font-size:12px;font-weight:500;line-height:normal;color:var(--sm-lc-muted)}
 .sm-ledvery-card__lockup{display:block;flex:none;width:76px;height:30px;margin-left:-4px;color:var(--sm-lc-lockup)}
