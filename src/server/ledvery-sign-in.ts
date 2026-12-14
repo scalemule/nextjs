@@ -201,7 +201,11 @@ export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { 
     const chosen = config.returnTo ? config.returnTo(value) : validateSafeRedirect(value, { defaultPath: defaultReturn })
     try {
       const target = new URL(chosen, origin)
-      if (target.origin === origin) return target.pathname + target.search + target.hash
+      // A path that starts with `//` is another site to a browser (`/.//evil.example`
+      // resolves to one), even when the address it came from was on this one.
+      if (target.origin === origin && !target.pathname.startsWith('//')) {
+        return target.pathname + target.search + target.hash
+      }
     } catch {
       // Not an address at all.
     }
@@ -450,11 +454,17 @@ export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { 
     )
   }
 
-  /** Auth's refusal as this route's answer: its code, and its sentence when it has one. */
+  /**
+   * Auth's refusal as this route's answer: its code, and its sentence for a
+   * refusal of the request (4xx). A failure on the server side (5xx) carries
+   * no sentence: its text is for logs, not for people.
+   */
   function refusal(result: AuthAnswer, status: number, fallback: string): Response {
     const code = typeof result.error?.code === 'string' && result.error.code.length <= 64 ? result.error.code : fallback
     const message =
-      typeof result.error?.message === 'string' && result.error.message.length <= 300 ? result.error.message : undefined
+      status >= 400 && status < 500 && typeof result.error?.message === 'string' && result.error.message.length <= 300
+        ? result.error.message
+        : undefined
     return json({ success: false, error: message ? { code, message } : { code } }, status >= 400 && status < 600 ? status : 502)
   }
 

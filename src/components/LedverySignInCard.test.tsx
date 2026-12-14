@@ -464,6 +464,24 @@ describe('LedverySignInCard, sign-in inside the card', () => {
     expect(assign).not.toHaveBeenCalled()
   })
 
+  it('takes the same code again after a refusal, and never shows a server failure text', async () => {
+    fetcher
+      .mockImplementationOnce(() => sent('email', 'ana@example.com'))
+      .mockImplementationOnce(() => answer({ success: false, error: { code: 'UNAVAILABLE', message: 'An internal error occurred' } }, 503))
+      .mockImplementationOnce(() => answer({ success: true, data: { next: '//evil.example/x', is_new_user: false } }))
+    await open()
+    fireEvent.change(screen.getByRole('textbox', { name: 'Email address' }), { target: { value: 'ana@example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }))
+    await settle()
+    fireEvent.change(screen.getByRole('textbox', { name: '6-digit code' }), { target: { value: '123456' } })
+    await settle()
+    expect(screen.getByRole('alert').textContent).toBe('Something went wrong on our side. Try again in a moment.')
+    fireEvent.change(screen.getByRole('textbox', { name: '6-digit code' }), { target: { value: '123456' } })
+    await settle()
+    expect(fetcher).toHaveBeenCalledTimes(3)
+    expect(assign).toHaveBeenCalledWith('/')
+  })
+
   it('shows Ledvery’s logo a fifth larger', () => {
     const { container } = render(<LedverySignInCard methods={['google']} />)
     expect(container.querySelector('style')?.textContent).toContain('width:91px;height:36px')

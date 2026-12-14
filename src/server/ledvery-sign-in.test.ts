@@ -773,6 +773,27 @@ describe('sign-in inside the card', () => {
     expect(cookieNamed(response, 'sm_session')).toBeUndefined()
   })
 
+  it('never sends the person to another site after signing in', async () => {
+    const { POST } = createLedverySignInRoutes(config())
+    for (const next of ['/.//evil.example/x', '//evil.example', '/\\evil.example', '/%2F/evil.example', 'https://evil.example/']) {
+      fetcher.mockResolvedValueOnce(signedInAnswer())
+      const response = await POST(post('email-finish', { email: 'a@example.com', code: '123456', attempt_id: ATTEMPT, next }), params('email-finish'))
+      const target = (await response.json()).data.next as string
+      expect(new URL(target, ORIGIN).origin, next).toBe(ORIGIN)
+      expect(target.startsWith('//'), next).toBe(false)
+    }
+  })
+
+  it('passes on the sentence of a refusal, never the text of a server failure', async () => {
+    const { POST } = createLedverySignInRoutes(config())
+    fetcher.mockResolvedValueOnce(
+      Response.json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'A database error occurred' } }, { status: 500 })
+    )
+    const response = await POST(post('email-finish', { email: 'a@example.com', code: '123456', attempt_id: ATTEMPT }), params('email-finish'))
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({ success: false, error: { code: 'INTERNAL_ERROR' } })
+  })
+
   it('never signs in on an answer that is not a session, and reports an outage', async () => {
     const { POST } = createLedverySignInRoutes(config())
     fetcher.mockResolvedValueOnce(Response.json({ success: true, data: { user: { id: USER } } }))

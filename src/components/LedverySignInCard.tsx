@@ -282,7 +282,7 @@ async function postRoute(basePath: string, action: string, body: Record<string, 
 
 /** A sentence for a refusal: Auth's own when it gave one. */
 function sentenceFor(answer: RouteAnswer, via: 'email' | 'phone'): string {
-  if (answer.message) return answer.message
+  if (answer.message && answer.status >= 400 && answer.status < 500) return answer.message
   switch (answer.code) {
     case 'EMAIL_INVALID':
       return 'Enter your email address, like name@example.com.'
@@ -469,6 +469,8 @@ export function LedverySignInCard({
   const [extraPhone, setExtraPhone] = useState('')
   const field = useRef<HTMLInputElement | null>(null)
   const tried = useRef('')
+  // Set at once, so a paste and Enter in the same moment send one code.
+  const finishing = useRef(false)
 
   useEffect(() => {
     setHere(window.location.pathname + window.location.search)
@@ -476,6 +478,7 @@ export function LedverySignInCard({
     const restored = (event: PageTransitionEvent) => {
       if (!event.persisted) return
       going.current = false
+      finishing.current = false
       setPending(null)
       setBusy(false)
     }
@@ -617,7 +620,8 @@ export function LedverySignInCard({
   }
 
   async function finish(value: string) {
-    if (!sent || busy) return
+    if (!sent || finishing.current) return
+    finishing.current = true
     setBusy(true)
     setError(null)
     const answer = await postRoute(basePath, `${sent.via}-finish`, {
@@ -627,11 +631,13 @@ export function LedverySignInCard({
       next: next ?? here,
     })
     if (answer.ok) {
-      const target = typeof answer.data.next === 'string' && answer.data.next.startsWith('/') ? answer.data.next : '/'
+      const next = answer.data.next
+      const target = typeof next === 'string' && next.startsWith('/') && !next.startsWith('//') ? next : '/'
       if (answer.data.is_new_user === true && sent.via === 'email' && offerPhoneNumber) {
         const guess = countryOfTimeZone(browserTimeZone())
         setExtraCountry(PHONE_COUNTRY_OPTIONS.some((option) => option.iso === guess) && guess ? guess : 'US')
         setAfterNext(target)
+        finishing.current = false
         setBusy(false)
         setStep('phone-number')
         return
@@ -653,6 +659,8 @@ export function LedverySignInCard({
       window.location.assign(await withVisitor(hrefFor('email', window.location.pathname + window.location.search)))
       return
     }
+    finishing.current = false
+    tried.current = ''
     setBusy(false)
     setError(sentenceFor(answer, sent.via))
     setCode('')
