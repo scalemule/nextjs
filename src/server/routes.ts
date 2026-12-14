@@ -101,6 +101,18 @@ function errorResponse(code: string, message: string, status: number): Response 
   )
 }
 
+// Only propagate policy decisions made before any account lookup. Never
+// return provider text, user details or internal trust information.
+function recoveryPolicyError(error: unknown): Response | undefined {
+  if (!(error instanceof ScaleMuleApiError)) return
+  if (error.code === 'TRUST_SCORE_TOO_LOW') {
+    return errorResponse('RECOVERY_RESTRICTED', 'Unable to verify this request. Please try again later.', 403)
+  }
+  if (error.status === 429 || error.code === 'RATE_LIMITED') {
+    return errorResponse('RATE_LIMITED', 'Too many attempts. Please try again later.', 429)
+  }
+}
+
 function successResponse<T>(data: T, status = 200): Response {
   return new Response(
     JSON.stringify({ success: true, data }),
@@ -385,7 +397,12 @@ export function createAuthRoutes(config: AuthRoutesConfig = {}): {
             return errorResponse('VALIDATION_ERROR', 'Email required', 400)
           }
 
-          const result = await sm.auth.forgotPassword(email, { clientContext })
+          try {
+            await sm.auth.forgotPassword(email, { clientContext })
+          } catch (err) {
+            return recoveryPolicyError(err) ??
+              errorResponse('RECOVERY_UNAVAILABLE', 'Unable to request a reset. Please try again later.', 503)
+          }
 
           // Always return success to prevent email enumeration
           return successResponse({ message: 'If an account exists, a reset email has been sent' })
@@ -402,12 +419,16 @@ export function createAuthRoutes(config: AuthRoutesConfig = {}): {
           try {
             await sm.auth.resetPassword(token, new_password, { clientContext })
           } catch (err) {
-            const apiErr = err instanceof ScaleMuleApiError ? err : null
-            return errorResponse(
-              apiErr?.code || 'RESET_FAILED',
-              apiErr?.message || 'Password reset failed',
-              400
-            )
+            const policy = recoveryPolicyError(err)
+            if (policy) return policy
+            const code = err instanceof ScaleMuleApiError ? err.code : undefined
+            if (code === 'INVALID_TOKEN' || code === 'TOKEN_EXPIRED') {
+              return errorResponse(code, 'Invalid or expired reset link.', 400)
+            }
+            if (code === 'INVALID_INPUT' || code === 'VALIDATION_ERROR') {
+              return errorResponse(code, 'Check the password requirements.', 400)
+            }
+            return errorResponse('RECOVERY_UNAVAILABLE', 'Unable to reset the password. Please try again later.', 503)
           }
 
           return clearSession({ message: 'Password reset successful' }, cookieOptions)
