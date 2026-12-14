@@ -69,7 +69,7 @@ describe('cookie-authenticated browser proxy', () => {
   })
 })
 
-it.each([['PATCH', 'profile'], ['POST', 'change-password'], ['POST', 'change-email'], ['POST', 'delete-account'], ['POST', 'export-data']])('preserves authenticated useUser operation %s %s', async (method, operation) => {
+it.each([['PATCH', 'profile'], ['POST', 'delete-account']])('preserves authenticated useUser operation %s %s', async (method, operation) => {
   const response = await browserProxy(request(`v1/auth/${operation}`, { method }), ['v1', 'auth', operation], config)
   expect(response.status).toBe(200)
   expect(fetcher.mock.calls[0][1].headers.get('authorization')).toBe('Bearer cookie-secret')
@@ -210,6 +210,41 @@ describe('per-application browser services', () => {
       const response = await browserProxy(request(), path, bad)
       expect(response.status, path.join('/')).toBe(503)
       expect((await response.json()).error.code).toBe('BROWSER_SERVICES_INVALID')
+    }
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+})
+
+describe('storage policy and credential boundaries', () => {
+  it.each([null, { sessionToken: 'account', userId: 'reader' }])('reads only the application policy without attaching a session (%o)', async value => {
+    session.mockResolvedValue(value)
+    fetcher.mockResolvedValue(Response.json({ success: true, data: { media_policy: 'moderated' } }))
+    const response = await browserProxy(request('v1/storage/policy'), ['v1', 'storage', 'policy'], config)
+    expect((await response.json()).data.media_policy).toBe('moderated')
+    const [url, options] = fetcher.mock.calls[0]
+    expect(url.href).toBe('https://api.example.com/v1/storage/policy')
+    expect(options.headers.get('x-api-key')).toBe(config.publishableKey)
+    expect(options.headers.has('authorization')).toBe(false)
+    expect(options.method).toBe('GET')
+  })
+
+  it('refuses other storage requests and unauthenticated policy variants', async () => {
+    session.mockResolvedValue(null)
+    for (const [method, path] of [['POST', 'policy'], ['PUT', 'policy'], ['GET', 'policy/other'], ['GET', 'files'], ['GET', 'settings'], ['GET', 'policy?override=true']]) {
+      const response = await browserProxy(request('v1/storage/' + path, { method }), ['v1', 'storage', ...path.split('?')[0].split('/')], config)
+      expect(response.status).toBe(401)
+    }
+    const path = ['v1', 'storage', 'policy']
+    for (const headers of [{ 'x-api-key': 'wrong' }, { 'sec-fetch-site': 'cross-site' }] as HeadersInit[]) {
+      expect((await browserProxy(request(path.join('/'), { headers }), path, config)).status).toBe(403)
+    }
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('does not expose export or the session list through the raw cookie proxy', async () => {
+    for (const [method, action] of [['GET', 'me/export'], ['GET', 'sessions'], ['POST', 'export-data'], ['POST', 'email/change'], ['POST', 'password/change']]) {
+      const path = ['v1', 'auth', ...action.split('/')]
+      expect((await browserProxy(request(path.join('/'), { method }), path, config)).status).toBe(404)
     }
     expect(fetcher).not.toHaveBeenCalled()
   })

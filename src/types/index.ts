@@ -744,7 +744,9 @@ export interface UseUserReturn {
   changeEmail: (newEmail: string, password: string) => Promise<void>
   /** Delete account */
   deleteAccount: (password: string) => Promise<void>
-  /** Request data export */
+  /** Begin an export, then sign in again to the same account within 10 minutes. */
+  prepareDataExport: () => Promise<void>
+  /** Temporary local JSON download URL. Revoke after use. Requires cookie auth and CSRF. */
   exportData: () => Promise<{ download_url: string }>
 }
 

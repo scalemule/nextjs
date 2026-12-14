@@ -131,6 +131,7 @@ export class ScaleMuleServer {
       clientContext?: ClientContext
       onTokenRotated?: (newToken: string) => void
       isAutoRefresh?: boolean
+      sensitive?: boolean
     } = {}
   ): Promise<T> {
     if (hasUnsafePathSyntax(path)) {
@@ -159,6 +160,7 @@ export class ScaleMuleServer {
     try {
       const response = await fetch(url, {
         method,
+        ...(options.sensitive ? { cache: 'no-store' as const, redirect: 'error' as const } : {}),
         headers,
         body: options.body ? JSON.stringify(options.body) : undefined,
       })
@@ -188,7 +190,7 @@ export class ScaleMuleServer {
         const error: ApiError = withErrorContext(baseError, responseData, response.headers)
 
         // Handle 401 Unauthorized — trigger auto-refresh unless this is already a refresh request
-        if (response.status === 401 && options.sessionToken && !options.isAutoRefresh) {
+        if (response.status === 401 && options.sessionToken && !options.isAutoRefresh && !options.sensitive) {
           if (this.debug) console.log('[ScaleMule Server] 401 received, attempting auto-refresh...')
           
           try {
@@ -388,6 +390,16 @@ export class ScaleMuleServer {
   // ==========================================================================
 
   user = {
+    /** Server only. Resolve the authenticated subject and the active Auth session for export. */
+    exportIdentity: (sessionToken: string, onTokenRotated: (value: string) => void) =>
+      this.request<User>('GET', '/v1/auth/me', { sessionToken, onTokenRotated, sensitive: true }),
+    exportSessions: (sessionToken: string, onTokenRotated: (value: string) => void) =>
+      this.request<{ sessions: Array<{ id: string; is_current: boolean; created_at: string }> }>(
+        'GET', '/v1/auth/sessions', { sessionToken, onTokenRotated, sensitive: true }),
+    /** Raw server-side Auth response. Browser downloads must go through the reauthentication route. */
+    readAccountExport: (sessionToken: string, onTokenRotated: (value: string) => void) =>
+      this.request<Record<string, unknown>>('GET', '/v1/auth/me/export', { sessionToken, onTokenRotated, sensitive: true }),
+
     /**
      * Update user profile
      */
@@ -410,10 +422,10 @@ export class ScaleMuleServer {
       sessionToken: string,
       currentPassword: string,
       newPassword: string,
-      options?: { onTokenRotated?: (newToken: string) => void }
+      options?: { clientContext?: ClientContext; onTokenRotated?: (newToken: string) => void }
     ): Promise<{ message: string }> => {
-      return this.request('POST', '/v1/auth/change-password', {
-        sessionToken,
+      return this.request('POST', '/v1/auth/password/change', {
+        sessionToken, sensitive: true, clientContext: options?.clientContext,
         body: { current_password: currentPassword, new_password: newPassword },
         onTokenRotated: options?.onTokenRotated
       })
@@ -426,10 +438,10 @@ export class ScaleMuleServer {
       sessionToken: string,
       newEmail: string,
       password: string,
-      options?: { onTokenRotated?: (newToken: string) => void }
+      options?: { clientContext?: ClientContext; onTokenRotated?: (newToken: string) => void }
     ): Promise<{ message: string }> => {
-      return this.request('POST', '/v1/auth/change-email', {
-        sessionToken,
+      return this.request('POST', '/v1/auth/email/change', {
+        sessionToken, sensitive: true, clientContext: options?.clientContext,
         body: { new_email: newEmail, password },
         onTokenRotated: options?.onTokenRotated
       })
