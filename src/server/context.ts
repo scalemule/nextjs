@@ -1,3 +1,4 @@
+import { validateIP } from '@scalemule/sdk'
 import { withoutAuthSecrets } from '../url-privacy'
 /**
  * Client Context Extraction Utilities (Next.js)
@@ -28,34 +29,6 @@ interface IncomingMessageLike {
   socket?: {
     remoteAddress?: string
   }
-}
-
-/**
- * Validate IPv4 or IPv6 address format.
- * Returns the IP if valid, undefined if invalid.
- */
-function validateIP(ip: string | undefined | null): string | undefined {
-  if (!ip) return undefined
-
-  // Trim whitespace
-  const trimmed = ip.trim()
-  if (!trimmed) return undefined
-
-  // IPv4: 0-255.0-255.0-255.0-255
-  const ipv4Regex = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/
-
-  // IPv6: simplified check (full validation is complex)
-  const ipv6Regex = /^(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}$|^::(?:[0-9a-fA-F]{1,4}:){0,6}[0-9a-fA-F]{1,4}$|^(?:[0-9a-fA-F]{1,4}:){1,7}:$|^(?:[0-9a-fA-F]{1,4}:){0,6}::(?:[0-9a-fA-F]{1,4}:){0,5}[0-9a-fA-F]{1,4}$/
-
-  // IPv4-mapped IPv6 (::ffff:192.0.2.1)
-  const ipv4MappedRegex = /^::ffff:(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/i
-
-  if (ipv4Regex.test(trimmed) || ipv6Regex.test(trimmed) || ipv4MappedRegex.test(trimmed)) {
-    return trimmed
-  }
-
-  // Invalid format
-  return undefined
 }
 
 /**

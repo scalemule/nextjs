@@ -939,6 +939,8 @@ export interface AnalyticsTrackingGateConfig {
 }
 
 export interface AnalyticsRoutesConfig {
+  /** Use the same explicit visitor IP boundary as authentication routes. */
+  clientContext?: ClientContextOptions
   /** Server client config (optional if using env vars) */
   client?: Partial<ServerConfig>
   /** Called after each event is tracked */
@@ -1155,7 +1157,7 @@ export function createAnalyticsRoutes(config: AnalyticsRoutesConfig = {}): {
 
       // CRITICAL: Extract real client IP from request headers
       // This ensures ScaleMule records the actual end user's IP, not the server's IP
-      const clientContext = extractClientContext(request as unknown as { headers: { get(name: string): string | null } })
+      const clientContext = extractClientContext(request, config.clientContext)
 
       if (await shouldSuppressTracking(body, clientContext, request)) {
         return successResponse({ tracked: 0, suppressed: true }, 202)

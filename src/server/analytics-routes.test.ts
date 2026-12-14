@@ -46,6 +46,27 @@ describe('createAnalyticsRoutes trackingGate', () => {
     mockFlagEvaluate.mockReset()
   })
 
+  it.each([
+    ['2001:db8:1::2', '2001:db8:1::2'],
+    ['2001:db8:::2', undefined],
+    ['', undefined],
+  ])('uses only the configured ingress hop for analytics and flag evaluation', async (hop, expected) => {
+    mockFlagEvaluate.mockResolvedValue({ value: true })
+    mockTrackEvent.mockResolvedValue({ tracked: 1 })
+    const { POST } = createAnalyticsRoutes({
+      simpleProxy: true,
+      clientContext: { trustedIpHeader: 'x-forwarded-for' },
+      trackingGate: { flagKey: 'analytics.tracking_enabled' },
+    })
+    await POST(createAnalyticsRequest('event', { event_name: 'visit' }, {
+      'x-real-ip': '198.51.100.4',
+      'x-forwarded-for': '203.0.113.5, ' + hop,
+    }), analyticsContext() as never)
+    expect(mockFlagEvaluate.mock.calls[0][1].ip_address).toBe(expected)
+    expect(mockFlagEvaluate.mock.calls[0][3].clientContext.ip).toBe(expected)
+    expect(mockTrackEvent.mock.calls[0][1].clientContext.ip).toBe(expected)
+  })
+
   it('suppresses proxied tracking when the gate evaluates false for the client IP', async () => {
     mockFlagEvaluate.mockResolvedValue({
       flag_id: 'flag_1',

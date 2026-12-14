@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.85
+
+- App Router and Pages Router use the shared SDK address validator. Compressed IPv6 visitor addresses now reach the gateway. A configured ingress header still takes precedence over all other address sources, and a missing or malformed final hop sends no visitor address.
+- Analytics routes now accept the same optional `clientContext.trustedIpHeader` setting as authentication. Flag evaluation and forwarded analytics then use the same visitor address.
+
 ## 0.1.83
 
 - **Phone and email sign-in inside the "Secured by Ledvery" card.** With `inCard` from the new `getLedveryNativeSignIn()` (`@scalemule/nextjs/server`), the card's first button is "Use phone or email": the person types an address or a number, gets a six-digit code and is signed in without leaving the site. Phone codes go only to the countries the application texts (the United States and Canada by default); Email opens first elsewhere (by the browser's time zone; `defaultContact` overrides). A new email account is offered an optional phone number, kept unconfirmed (`offerPhoneNumber`). An address with an account here goes to the connect step; a two-step account to Ledvery's password page. ScaleMule staff switch it per application (`PUT /v1/auth/applications/{id}/native-sign-in`); off by default, and without `inCard` the card works as before.
