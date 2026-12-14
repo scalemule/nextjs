@@ -660,6 +660,178 @@ describe('link', () => {
   })
 })
 
+describe('sign-in inside the card', () => {
+  const ATTEMPT = '01a26d10-1e8f-7c55-9a5e-3f2a8f9d0c11'
+  function post(action: string, body: unknown, options: { headers?: Record<string, string>; cookies?: Record<string, string> } = {}) {
+    return request(action, {
+      cookies: options.cookies,
+      init: {
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-anonymous-id': VISITOR, ...options.headers },
+        body: typeof body === 'string' ? body : JSON.stringify(body),
+      },
+    })
+  }
+  const codeSent = (field: string, value: string) =>
+    Response.json({ success: true, data: { [field]: value, attempt_id: ATTEMPT, resend_after_seconds: 30, expires_in_seconds: 600 } })
+
+  it('asks Auth to email a code and answers only what the card needs', async () => {
+    fetcher.mockResolvedValueOnce(codeSent('email', 'ana@example.com'))
+    const { POST } = createLedverySignInRoutes(config())
+    const response = await POST(post('email-start', { email: '  Ana@Example.com ' }), params('email-start'))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({
+      success: true,
+      data: { email: 'ana@example.com', attempt_id: ATTEMPT, resend_after_seconds: 30, expires_in_seconds: 600 },
+    })
+    const [url, init] = fetcher.mock.calls[0]
+    expect(new URL(url).pathname).toBe('/v1/auth/oauth/ledvery/email-native/start')
+    expect(JSON.parse(init.body)).toEqual({ email: 'Ana@Example.com' })
+    expect(init.headers['x-api-key']).toBe('sm_sk_test')
+    expect(response.headers.get('cache-control')).toContain('no-store')
+  })
+
+  it('texts a code through the phone route and passes on why Auth refused, with its sentence', async () => {
+    fetcher.mockResolvedValueOnce(
+      Response.json(
+        { success: false, error: { code: 'PHONE_NOT_SUPPORTED', message: "We can't text numbers in that country yet. Sign in another way." } },
+        { status: 400 }
+      )
+    )
+    const { POST } = createLedverySignInRoutes(config())
+    const response = await POST(post('phone-start', { phone: '+919876543210' }), params('phone-start'))
+    expect(new URL(fetcher.mock.calls[0][0]).pathname).toBe('/v1/auth/oauth/ledvery/phone-native/start')
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({
+      success: false,
+      error: { code: 'PHONE_NOT_SUPPORTED', message: "We can't text numbers in that country yet. Sign in another way." },
+    })
+  })
+
+  it('accepts only a JSON request from the application itself, with the address or number', async () => {
+    const { POST } = createLedverySignInRoutes(config())
+    const wrong: Record<string, string>[] = [{ origin: 'https://evil.example' }, { 'content-type': 'text/plain' }]
+    for (const headers of wrong) {
+      const response = await POST(post('email-start', { email: 'ana@example.com' }, { headers }), params('email-start'))
+      expect(response.status).toBe(403)
+    }
+    for (const body of [{}, { email: '' }, { email: 7 }, { email: 'x'.repeat(321) }, 'not json']) {
+      const response = await POST(post('email-start', body), params('email-start'))
+      expect(response.status).toBe(400)
+      expect((await response.json()).error.code).toBe('EMAIL_INVALID')
+    }
+    const missingCode = await POST(post('phone-finish', { phone: '+15555550123' }), params('phone-finish'))
+    expect((await missingCode.json()).error.code).toBe('PHONE_CODE_INVALID')
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('signs in with the code, in cookies only, credits the visit and tells the application how', async () => {
+    fetcher.mockResolvedValueOnce(signedInAnswer({ is_new_user: true }))
+    const onSignedIn = vi.fn()
+    const { POST } = createLedverySignInRoutes(config({ onSignedIn }))
+    const response = await POST(
+      post('email-finish', { email: 'ana@example.com', code: '123 456', attempt_id: ATTEMPT, next: '/creator/ana?tab=posts' }),
+      params('email-finish')
+    )
+    expect(response.status).toBe(200)
+    expect(await response.clone().json()).toEqual({ success: true, data: { next: '/creator/ana?tab=posts', is_new_user: true } })
+    const [url, init] = fetcher.mock.calls[0]
+    expect(new URL(url).pathname).toBe('/v1/auth/oauth/ledvery/email-native/finish')
+    expect(JSON.parse(init.body)).toEqual({ email: 'ana@example.com', code: '123 456', attempt_id: ATTEMPT })
+    expect(init.headers['x-anonymous-id']).toBe(VISITOR)
+    expect(cookieNamed(response, 'sm_session')).toContain(TOKEN)
+    expect(await leaksToken(response)).toBe(false)
+    expect(onSignedIn).toHaveBeenCalledWith({ userId: USER, isNewUser: true, isNewLink: false, provider: 'email' }, expect.any(Request))
+  })
+
+  it('finishes a phone sign-in through the phone route and keeps the person on the site', async () => {
+    fetcher.mockResolvedValueOnce(signedInAnswer())
+    const onSignedIn = vi.fn()
+    const { POST } = createLedverySignInRoutes(config({ onSignedIn }))
+    const response = await POST(
+      post('phone-finish', { phone: '+15555550123', code: '654321', attempt_id: ATTEMPT, next: 'https://evil.example/' }),
+      params('phone-finish')
+    )
+    expect(new URL(fetcher.mock.calls[0][0]).pathname).toBe('/v1/auth/oauth/ledvery/phone-native/verify')
+    expect(await response.json()).toEqual({ success: true, data: { next: '/', is_new_user: false } })
+    expect(onSignedIn.mock.calls[0][0].provider).toBe('phone')
+  })
+
+  it('opens the connect step when the address already has an account here', async () => {
+    fetcher.mockResolvedValueOnce(
+      Response.json({ success: false, error: { code: 'LINK_REQUIRED' }, data: { challenge_id: CHALLENGE, methods: ['password'] } }, { status: 409 })
+    )
+    const { POST } = createLedverySignInRoutes(config({ signInPath: '/auth' }))
+    const response = await POST(
+      post('email-finish', { email: 'ana@example.com', code: '123456', attempt_id: ATTEMPT, next: '/creator/ana' }),
+      params('email-finish')
+    )
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ success: false, error: { code: 'LINK_REQUIRED' }, data: { redirect: '/auth?link=1' } })
+    expect(cookieNamed(response, '__Host-sm-ledvery-link')).toContain(CHALLENGE)
+    expect(cookieNamed(response, '__Host-sm-ledvery-return')).toContain(encodeURIComponent('/creator/ana'))
+    expect(cookieNamed(response, 'sm_session')).toBeUndefined()
+  })
+
+  it('never sends the person to another site after signing in', async () => {
+    const { POST } = createLedverySignInRoutes(config())
+    for (const next of ['/.//evil.example/x', '//evil.example', '/\\evil.example', '/%2F/evil.example', 'https://evil.example/']) {
+      fetcher.mockResolvedValueOnce(signedInAnswer())
+      const response = await POST(post('email-finish', { email: 'a@example.com', code: '123456', attempt_id: ATTEMPT, next }), params('email-finish'))
+      const target = (await response.json()).data.next as string
+      expect(new URL(target, ORIGIN).origin, next).toBe(ORIGIN)
+      expect(target.startsWith('//'), next).toBe(false)
+    }
+  })
+
+  it('passes on the sentence of a refusal, never the text of a server failure', async () => {
+    const { POST } = createLedverySignInRoutes(config())
+    fetcher.mockResolvedValueOnce(
+      Response.json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'A database error occurred' } }, { status: 500 })
+    )
+    const response = await POST(post('email-finish', { email: 'a@example.com', code: '123456', attempt_id: ATTEMPT }), params('email-finish'))
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({ success: false, error: { code: 'INTERNAL_ERROR' } })
+  })
+
+  it('never signs in on an answer that is not a session, and reports an outage', async () => {
+    const { POST } = createLedverySignInRoutes(config())
+    fetcher.mockResolvedValueOnce(Response.json({ success: true, data: { user: { id: USER } } }))
+    let response = await POST(post('email-finish', { email: 'a@example.com', code: '123456', attempt_id: ATTEMPT }), params('email-finish'))
+    expect(response.status).toBe(503)
+    expect(cookieNamed(response, 'sm_session')).toBeUndefined()
+    fetcher.mockRejectedValueOnce(new TypeError('network'))
+    response = await POST(post('email-start', { email: 'a@example.com' }), params('email-start'))
+    expect(response.status).toBe(503)
+    expect((await response.json()).error.code).toBe('UNAVAILABLE')
+  })
+
+  it('keeps a phone number with the signed-in account through Auth, with the session', async () => {
+    fetcher.mockResolvedValueOnce(Response.json({ success: true, data: { id: USER, phone: '+919876543210', phone_verified: false } }))
+    const { POST } = createLedverySignInRoutes(config())
+    const response = await POST(
+      post('phone-number', { phone: '+919876543210' }, { cookies: { sm_session: TOKEN } }),
+      params('phone-number')
+    )
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ success: true, data: { phone: '+919876543210' } })
+    const [url, init] = fetcher.mock.calls[0]
+    expect(new URL(url).pathname).toBe('/v1/auth/profile')
+    expect(init.method).toBe('PATCH')
+    expect(init.headers.authorization).toBe('Bearer ' + TOKEN)
+    expect(JSON.parse(init.body)).toEqual({ phone: '+919876543210' })
+
+    const signedOut = await POST(post('phone-number', { phone: '+919876543210' }), params('phone-number'))
+    expect(signedOut.status).toBe(401)
+    const elsewhere = await POST(
+      post('phone-number', { phone: '+919876543210' }, { cookies: { sm_session: TOKEN }, headers: { origin: 'https://evil.example' } }),
+      params('phone-number')
+    )
+    expect(elsewhere.status).toBe(403)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('the sign-in page', () => {
   it('knows the connect step from the cookie the callback set, on https and on http', async () => {
     const store = (names: string[]) => ({ has: (name: string) => names.includes(name) })

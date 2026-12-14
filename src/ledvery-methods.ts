@@ -7,8 +7,12 @@
 /** A way to sign in through Ledvery. Facebook is not offered by Ledvery yet. */
 export type LedverySignInMethod = 'google' | 'apple' | 'facebook' | 'email'
 
-/** Every method, in the order the card shows them. */
-export const LEDVERY_SIGN_IN_METHODS: readonly LedverySignInMethod[] = ['google', 'apple', 'facebook', 'email']
+/**
+ * Every method, in the order the card shows them: email (or "Use phone or
+ * email" inside the card) first, then Facebook, Google and Apple, the order
+ * people know from the large apps.
+ */
+export const LEDVERY_SIGN_IN_METHODS: readonly LedverySignInMethod[] = ['email', 'facebook', 'google', 'apple']
 
 /** The known methods among `values`, once each, in the card's order. */
 export function orderLedverySignInMethods(values: readonly unknown[]): LedverySignInMethod[] {

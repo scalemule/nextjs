@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.83
+
+- **Phone and email sign-in inside the "Secured by Ledvery" card.** With `inCard` from the new `getLedveryNativeSignIn()` (`@scalemule/nextjs/server`), the card's first button is "Use phone or email": the person types an address or a number, gets a six-digit code and is signed in without leaving the site. Phone codes go only to the countries the application texts (the United States and Canada by default); Email opens first elsewhere (by the browser's time zone; `defaultContact` overrides). A new email account is offered an optional phone number, kept unconfirmed (`offerPhoneNumber`). An address with an account here goes to the connect step; a two-step account to Ledvery's password page. ScaleMule staff switch it per application (`PUT /v1/auth/applications/{id}/native-sign-in`); off by default, and without `inCard` the card works as before.
+- **New routes of `createLedverySignInRoutes`:** `POST email-start`, `email-finish`, `phone-start`, `phone-finish` and `phone-number`, JSON from the application's own pages only. A finish sets the session in HTTP-only cookies and runs `onSignedIn` with `provider` `email` or `phone`.
+- **The card's order and line.** Buttons now come as email (or "Use phone or email"), Facebook, Google, Apple. The default line under them says the application uses Ledvery to keep sign-in secure (`appName`), and which of Facebook, Google and Apple will ask to continue to Ledvery. `getLedverySignInMethods` answers in the same order.
+- **Ledvery's logo is a fifth larger** on the card's edge (91 x 36), with "Secured by" at 13 px.
+
 ## 0.1.82
 
 - **The "Secured by Ledvery" sign-in card.** `LedverySignInCard` from `@scalemule/nextjs` shows the buttons of `createLedverySignInRoutes` in one tray, with a lock, "Secured by" and the Ledvery logo on its top edge and one line under the buttons. Props: `methods` (shown in the order Google, Apple, Facebook, email; unknown names ignored), `theme` (`light` or `dark`), `surface` (the colour behind the card), `next`, `basePath`, `startHref`, `onSelect` (runs before the browser leaves; return `false` or throw to stay), `disabled`, `footnote`, `className`. Each button is a real link to the start route; the card adds the visitor id when the person picks one, as `startLedverySignIn` does, and shows which button is working. It styles itself (scoped class names and CSS variables) and needs none of the application's CSS. Render it from a client component.

@@ -38,13 +38,38 @@ import { startLedverySignIn } from '@scalemule/nextjs'
 <button onClick={() => startLedverySignIn('email', { next: '/dashboard' })}>Continue with email</button>
 ```
 
-`getLedverySignInMethods` reads which methods ScaleMule staff switched on for the client (Ledvery's public `GET /clients/<clientId>/sign-in-methods`), keeps the answer 30 seconds, and answers `['google', 'email']` when Ledvery cannot say. The card shows only those, in the order Google, Apple, Facebook, email. See the README for its props. Ledvery has no Facebook sign-in yet, and the start route refuses `provider=facebook` (`error=unavailable`).
+`getLedverySignInMethods` reads which methods ScaleMule staff switched on for the client (Ledvery's public `GET /clients/<clientId>/sign-in-methods`), keeps the answer 30 seconds, and answers `['google', 'email']` when Ledvery cannot say. The card shows only those, in the order email, Facebook, Google, Apple. See the README for its props. Ledvery has no Facebook sign-in yet, and the start route refuses `provider=facebook` (`error=unavailable`).
+
+**Phone and email inside the card (from 0.1.83).** When ScaleMule staff switch it on for the application (`PUT /v1/auth/applications/{id}/native-sign-in`), the card's first button is "Use phone or email" and nobody leaves your site:
+
+```tsx
+import { getLedverySignInMethods, getLedveryNativeSignIn } from '@scalemule/nextjs/server'
+
+const [methods, inCard] = await Promise.all([
+  getLedverySignInMethods({ clientId: 'example-web' }),
+  getLedveryNativeSignIn(),                    // { email, phone, phoneCountryCodes }, kept 30 s, never throws
+])
+<LedverySignInCard methods={methods} inCard={inCard} appName="Example" next="/dashboard" />
+```
+
+- The person types an email address or a phone number, gets a six-digit code and is signed in. The same steps make the account the first time. No password.
+- Phone codes go only to the countries the application texts (`['1']` is the United States and Canada). The Phone tab lists only those; Email opens first unless the browser's time zone is in the United States or Canada (`defaultContact` overrides).
+- A new email account is then offered an optional phone number, kept unconfirmed (nobody is texted; `offerPhoneNumber={false}` turns it off).
+- An address that already has an account in your application goes to the connect step (`?link=1`, below), as after Ledvery. An account with two-step verification is sent to Ledvery's password page.
+- The line under the buttons says "<appName> uses Ledvery to keep your sign-in secure, so Google and Apple will ask you to continue to Ledvery."
+- `onSelect('email')` runs when the person opens "Use phone or email"; `onSignedIn` gets `provider` `email` or `phone`.
+- When Auth cannot say, `getLedveryNativeSignIn` answers all off and the email button opens Ledvery's page as before.
 
 | Method | Path | What it does |
 |--------|------|--------------|
 | GET | `/api/auth/ledvery/start?provider=&next=` | Sends the person to Ledvery. `provider` is one of your button names (default `google`, `apple`, `email`). |
 | GET | `/api/auth/ledvery/callback` | Ledvery returns the person here. Sets the session cookies and goes to `next`. |
 | POST | `/api/auth/ledvery/link` | The connect step (below). JSON `{ password, mfa_code?, challenge_code?, challenge_token? }`. |
+| POST | `/api/auth/ledvery/email-start` | Inside the card: emails a code. JSON `{ email }`. |
+| POST | `/api/auth/ledvery/email-finish` | Inside the card: signs in. JSON `{ email, code, attempt_id, next? }`; answers `{ next, is_new_user }` with the session in cookies. |
+| POST | `/api/auth/ledvery/phone-start` | Inside the card: texts a code. JSON `{ phone }` (E.164). |
+| POST | `/api/auth/ledvery/phone-finish` | Inside the card: signs in. JSON `{ phone, code, attempt_id, next? }`. |
+| POST | `/api/auth/ledvery/phone-number` | Keeps a phone number with the signed-in person's account, unconfirmed. JSON `{ phone }`. |
 
 **What your sign-in page must handle**
 
