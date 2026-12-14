@@ -20,6 +20,7 @@ const mockLogin = vi.fn()
 const mockRegister = vi.fn()
 const mockSendMfaCode = vi.fn()
 const mockCompleteMfa = vi.fn()
+const mockForgotPassword = vi.fn()
 const mockResetPassword = vi.fn()
 const mockExchangeHandoff = vi.fn()
 
@@ -35,7 +36,7 @@ vi.mock('./client', () => ({
       logout: vi.fn(),
       me: mockMe,
       refresh: mockRefresh,
-      forgotPassword: vi.fn(),
+      forgotPassword: mockForgotPassword,
       resetPassword: mockResetPassword,
       resendVerification: vi.fn(),
     },
@@ -510,5 +511,56 @@ describe('browserServices on createAuthRoutes', () => {
     }
     const put = ['client', 'v1', 'workspaces', 'w1']
     expect((await PUT(call('PUT', put), { params: Promise.resolve({ scalemule: put }) })).status).toBe(404)
+  })
+})
+
+
+describe('password recovery policy', () => {
+  for (const [path, operation, body] of [
+    ['forgot-password', mockForgotPassword, { email: 'reader@example.com' }],
+    ['reset-password', mockResetPassword, { token: 'private-proof', new_password: 'private-password' }],
+  ] as const) {
+    it('preserves ' + path + ' restrictions and never exposes policy details', async () => {
+      for (const [code, status, expected] of [
+        ['TRUST_SCORE_TOO_LOW', 403, 'RECOVERY_RESTRICTED'],
+        ['RATE_LIMITED', 429, 'RATE_LIMITED'],
+      ] as const) {
+        operation.mockRejectedValueOnce(new ScaleMuleApiError({ code, message: 'private diagnostic' }, status))
+        const response = await createAuthRoutes().POST(createRequest(path, body), contextFor(path))
+        expect(response.status).toBe(status)
+        expect(response.headers.get('set-cookie')).toBeNull()
+        const result = await response.json()
+        expect(result.error.code).toBe(expected)
+        expect(JSON.stringify(result)).not.toContain('private')
+      }
+    })
+  }
+  it('filters provider messages on invalid, expired and unavailable resets', async () => {
+    for (const [error, status, code] of [
+      [new ScaleMuleApiError({ code: 'INVALID_INPUT', message: 'private details' }, 400), 400, 'INVALID_INPUT'],
+      [new ScaleMuleApiError({ code: 'TOKEN_EXPIRED', message: 'private details' }, 400), 400, 'TOKEN_EXPIRED'],
+      [new ScaleMuleApiError({ code: 'SERVER_ERROR', message: 'private response' }, 502), 503, 'RECOVERY_UNAVAILABLE'],
+      [new Error('private request'), 503, 'RECOVERY_UNAVAILABLE'],
+    ] as const) {
+      mockResetPassword.mockRejectedValueOnce(error)
+      const body = { token: 'private-proof', new_password: 'private-password' }
+      const response = await createAuthRoutes().POST(createRequest('reset-password', body), contextFor('reset-password'))
+      expect(response.status).toBe(status)
+      expect(response.headers.get('set-cookie')).toBeNull()
+      const result = await response.json()
+      expect(result.error.code).toBe(code)
+      expect(JSON.stringify(result)).not.toContain('private')
+    }
+  })
+  it('keeps successful responses neutral and hides upstream errors', async () => {
+    const request = () => createAuthRoutes().POST(createRequest('forgot-password', { email: 'reader@example.com' }), contextFor('forgot-password'))
+    mockForgotPassword.mockResolvedValueOnce({ message: 'private result' })
+    const accepted = await request()
+    expect(accepted.status).toBe(200)
+    expect(await accepted.text()).not.toContain('private')
+    mockForgotPassword.mockRejectedValueOnce(new Error('private error'))
+    const unavailable = await request()
+    expect(unavailable.status).toBe(503)
+    expect(await unavailable.text()).not.toContain('private')
   })
 })
