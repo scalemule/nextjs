@@ -114,3 +114,44 @@ describe('explicit ingress IP boundary', () => {
     expect(extractClientContext(request, { trustedIpHeader: 'x-forwarded-for' }).ip).toBeUndefined()
   })
 })
+
+describe('IPv6 visitor forwarding', () => {
+  it.each(['2001:db8::1', '2001:db8:1:2::3456', '::ffff:192.0.2.1', '2001:db8::192.0.2.2'])(
+    'sends only the final ingress address for %s',
+    address => {
+      const request = mockRequest({
+        'x-forwarded-for': '203.0.113.5, ' + address,
+        'x-real-ip': '198.51.100.10',
+        'cf-connecting-ip': '198.51.100.11',
+        'user-agent': 'Example Browser',
+      })
+      const visitor = extractClientContext(request, { trustedIpHeader: 'x-forwarded-for' })
+      expect(visitor.ip).toBe(address)
+      expect(buildClientContextHeaders(visitor)).toMatchObject({
+        'x-sm-forwarded-client-ip': address,
+        'X-Client-IP': address,
+        'X-Client-User-Agent': 'Example Browser',
+      })
+      expect(extractClientContextFromReq(mockNodeReq({ 'x-real-ip': address })).ip).toBe(address)
+    }
+  )
+
+  it.each(['', '2001:db8:::5', '2001:db8::1%en0', '[2001:db8::5]:443', '::ffff:192.0.2.999'])(
+    'omits an invalid final hop without trusting earlier addresses or alternate fields',
+    invalid => {
+      const request = {
+        ip: '198.51.100.3',
+        headers: new Headers({
+          'x-forwarded-for': '2001:db8::1, ' + invalid,
+          'x-real-ip': '198.51.100.1',
+          'cf-connecting-ip': '198.51.100.2',
+        }),
+      }
+      const visitor = extractClientContext(request, { trustedIpHeader: 'x-forwarded-for' })
+      expect(visitor.ip).toBeUndefined()
+      const headers = buildClientContextHeaders(visitor)
+      expect(headers['x-sm-forwarded-client-ip']).toBeUndefined()
+      expect(headers['X-Client-IP']).toBeUndefined()
+    }
+  )
+})

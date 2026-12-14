@@ -1,6 +1,6 @@
 {
   "name": "@scalemule/nextjs",
-  "version": "0.1.84",
+  "version": "0.1.85",
   "description": "ScaleMule SDK for Next.js applications - authentication, storage, and user management",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
@@ -75,7 +75,7 @@
     "@scalemule/ai": "^0.0.2",
     "@scalemule/ledvery": "^0.0.2",
     "@scalemule/money": "^0.0.4",
-    "@scalemule/sdk": "^0.0.87"
+    "@scalemule/sdk": "^0.0.89"
   },
   "peerDependencies": {
     "next": ">=14.0.0",
