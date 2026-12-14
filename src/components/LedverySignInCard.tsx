@@ -180,6 +180,7 @@ const CSS = `
 .sm-ledvery-card__title{margin:0;font-size:17px;font-weight:650;line-height:1.3;color:var(--sm-lc-text)}
 .sm-ledvery-card__text{margin:0 0 14px;font-size:14px;line-height:1.5;color:var(--sm-lc-muted)}
 .sm-ledvery-card__text strong{font-weight:600;color:var(--sm-lc-text);overflow-wrap:anywhere}
+.sm-ledvery-card__text strong.sm-ledvery-card__number{white-space:nowrap}
 .sm-ledvery-card__segment{display:flex;gap:4px;margin:0 0 14px;padding:4px;border-radius:12px;background:var(--sm-lc-segment)}
 .sm-ledvery-card__segment button{flex:1;height:36px;margin:0;padding:0;border:0;border-radius:9px;background:transparent;font-family:inherit;font-size:14px;font-weight:600;color:var(--sm-lc-muted);cursor:pointer}
 .sm-ledvery-card__segment button[aria-pressed="true"]{background:var(--sm-lc-btn-bg);color:var(--sm-lc-text);box-shadow:0 1px 2px rgba(20,32,58,.12)}
@@ -823,7 +824,10 @@ export function LedverySignInCard({
         {head(sent.via === 'email' ? 'Check your email' : 'Check your messages', 'contact')}
         <p className="sm-ledvery-card__text">
           Enter the 6-digit code we sent to{' '}
-          <strong>{sent.via === 'phone' ? displayPhoneNumber(sent.to) : sent.to}</strong>.
+          <strong className={sent.via === 'phone' ? 'sm-ledvery-card__number' : undefined}>
+            {sent.via === 'phone' ? displayPhoneNumber(sent.to) : sent.to}
+          </strong>
+          .
         </p>
         <form className="sm-ledvery-card__form" noValidate onSubmit={submitCode}>
           <input
