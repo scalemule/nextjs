@@ -35,6 +35,7 @@ import {
 } from './cookies'
 import { validateCSRFToken } from './csrf'
 import { browserProxy, isSameOriginRequest, resolveBrowserServices } from './browser-proxy'
+import { accountExport } from './account-export'
 import { isSessionEndedError } from '../session-errors'
 
 // ============================================================================
@@ -558,51 +559,46 @@ export function createAuthRoutes(config: AuthRoutesConfig = {}): {
           )
         }
 
-        // ==================== Change Password ====================
-        case 'change-password': {
+        // These cookie-only operations never accept a user ID or credentials in a URL.
+        case 'export-data/start':
+        case 'export-data':
+          return await accountExport(request, path === 'export-data/start', sm,
+            config.client?.apiKey || process.env.SCALEMULE_API_KEY, cookieOptions)
+
+        case 'change-password':
+        case 'change-email': {
           const session = await getSession({ allowBearer: config.sessionMode === 'bearer' })
-
-          if (!session) {
-            return errorResponse('UNAUTHORIZED', 'Authentication required', 401)
+          if (!session) return errorResponse('UNAUTHORIZED', 'Authentication required', 401)
+          const password = path === 'change-password' ? body?.current_password : body?.password
+          const value = path === 'change-password' ? body?.new_password : body?.new_email
+          if (typeof password !== 'string' || !password || typeof value !== 'string' || !value.trim()) {
+            return errorResponse('VALIDATION_ERROR', 'Enter your current password and the new value.', 400)
           }
-
-          const { current_password, new_password } = body
-
-          if (!current_password || !new_password) {
-            return errorResponse('VALIDATION_ERROR', 'Current and new password required', 400)
-          }
-
-          let rotated: string | null = null
+          let rotated: string | undefined
+          const options = { clientContext, onTokenRotated: (token: string) => { rotated = token } }
+          let response: Response
           try {
-            await sm.user.changePassword(
-              session.sessionToken,
-              current_password,
-              new_password,
-              {
-                onTokenRotated: (newToken) => {
-                  rotated = newToken
-                }
-              }
-            )
+            if (path === 'change-password') {
+              const result = await sm.user.changePassword(session.sessionToken, password, value, options)
+              if (!result?.message) throw new Error('Missing acknowledgement')
+              response = successResponse({ message: 'Password changed successfully' })
+            } else {
+              const result = await sm.user.changeEmail(session.sessionToken, value.trim(), password, options)
+              if (!result?.message) throw new Error('Missing acknowledgement')
+              response = successResponse({ message: 'Check your new address to confirm the change.' })
+            }
           } catch (err) {
-            const apiErr = err instanceof ScaleMuleApiError ? err : null
-            return errorResponse(
-              apiErr?.code || 'CHANGE_FAILED',
-              apiErr?.message || 'Failed to change password',
-              400
-            )
+            const code = err instanceof ScaleMuleApiError ? err.code : ''
+            if (code === 'INVALID_PASSWORD') response = errorResponse(code, 'Check your current password.', 400)
+            else if (code === 'NO_PASSWORD') response = errorResponse(code, 'This account has no password. Use your sign-in provider.', 400)
+            else if (err instanceof ScaleMuleApiError && err.status === 429) response = errorResponse('RATE_LIMITED', 'Please wait and try again.', 429)
+            else response = errorResponse('CHANGE_FAILED', 'Could not confirm this change. Check the details and try again.', 400)
           }
-
           if (rotated) {
-            return withRefreshedSession(
-              rotated,
-              session.userId,
-              { success: true, data: { message: 'Password changed successfully' } },
-              cookieOptions
-            )
+            const fresh = withRefreshedSession(rotated, session.userId, {}, cookieOptions)
+            for (const cookie of fresh.headers.getSetCookie()) response.headers.append('Set-Cookie', cookie)
           }
-
-          return successResponse({ message: 'Password changed successfully' })
+          return response
         }
 
         // ==================== Switch Account ====================

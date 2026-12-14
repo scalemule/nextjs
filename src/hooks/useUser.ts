@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useCallback, useMemo } from 'react'
+import { proxyFetch } from './useAuth'
 import { useScaleMule } from '../provider'
 import { ScaleMuleApiError } from '../types'
 import type {
@@ -27,7 +28,7 @@ import type {
  * ```
  */
 export function useUser(): UseUserReturn {
-  const { client, user, setUser, setError } = useScaleMule()
+  const { client, user, setUser, authProxyUrl } = useScaleMule()
 
   const [loading, setLoading] = useState(false)
   const [localError, setLocalError] = useState<ApiError | null>(null)
@@ -63,15 +64,21 @@ export function useUser(): UseUserReturn {
       setLoading(true)
 
       try {
-        await client.post('/v1/auth/change-password', {
+        const body = {
           current_password: currentPassword,
           new_password: newPassword,
-        })
+        }
+        if (authProxyUrl) {
+          const result = await proxyFetch(authProxyUrl, 'change-password', { body })
+          if (!result.success) throw result.error || new Error('Could not confirm the change.')
+        } else {
+          await client.post('/v1/auth/password/change', body)
+        }
       } finally {
         setLoading(false)
       }
     },
-    [client]
+    [client, authProxyUrl]
   )
 
   /**
@@ -83,10 +90,16 @@ export function useUser(): UseUserReturn {
       setLoading(true)
 
       try {
-        await client.post('/v1/auth/change-email', {
+        const body = {
           new_email: newEmail,
           password,
-        })
+        }
+        if (authProxyUrl) {
+          const result = await proxyFetch(authProxyUrl, 'change-email', { body })
+          if (!result.success) throw result.error || new Error('Could not confirm the change.')
+        } else {
+          await client.post('/v1/auth/email/change', body)
+        }
 
         // Note: Email change typically requires verification
         // User should check their email
@@ -94,7 +107,7 @@ export function useUser(): UseUserReturn {
         setLoading(false)
       }
     },
-    [client]
+    [client, authProxyUrl]
   )
 
   /**
@@ -120,21 +133,26 @@ export function useUser(): UseUserReturn {
     [client, setUser]
   )
 
-  /**
-   * Request data export (GDPR compliance)
-   */
+  const prepareDataExport = useCallback(async () => {
+    if (!authProxyUrl) throw new Error('Account export requires the server auth routes.')
+    const result = await proxyFetch(authProxyUrl, 'export-data/start')
+    if (!result.success) throw result.error || new Error('Unable to prepare account export.')
+  }, [authProxyUrl])
+
   const exportData = useCallback(async (): Promise<{ download_url: string }> => {
+    if (!authProxyUrl) throw new Error('Account export requires the server auth routes.')
     setLocalError(null)
     setLoading(true)
-
     try {
-      return await client.post<{ download_url: string }>(
-        '/v1/auth/export-data'
-      )
+      const result = await proxyFetch(authProxyUrl, 'export-data')
+      if (!result.success || !result.data) throw result.error || new Error('Unable to export account data.')
+      const download_url = URL.createObjectURL(new Blob([JSON.stringify(result.data, null, 2)], { type: 'application/json' }))
+      setTimeout(() => URL.revokeObjectURL(download_url), 60000)
+      return { download_url }
     } finally {
       setLoading(false)
     }
-  }, [client])
+  }, [authProxyUrl])
 
   return useMemo(
     () => ({
@@ -145,8 +163,9 @@ export function useUser(): UseUserReturn {
       changePassword,
       changeEmail,
       deleteAccount,
+      prepareDataExport,
       exportData,
     }),
-    [user, loading, localError, update, changePassword, changeEmail, deleteAccount, exportData]
+    [user, loading, localError, update, changePassword, changeEmail, deleteAccount, prepareDataExport, exportData]
   )
 }

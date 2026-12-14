@@ -301,7 +301,7 @@ export async function connectLedveryAccount(
  * Automatically includes CSRF token (double-submit cookie pattern):
  * reads the sm_csrf cookie and sends it as the x-csrf-token header.
  */
-async function proxyFetch<T>(
+export async function proxyFetch<T>(
   proxyUrl: string,
   path: string,
   options: { method?: string; body?: unknown } = {}

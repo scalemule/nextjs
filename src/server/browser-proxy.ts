@@ -93,7 +93,7 @@ export function resolveBrowserServices(names: readonly string[] | undefined): Re
 
 const AUTH_ROUTES = new Set([
   'GET me', 'GET mfa/status', 'GET oauth/providers',
-  'PATCH profile', 'POST change-password', 'POST change-email', 'POST delete-account', 'POST export-data',
+  'PATCH profile', 'POST delete-account',
   'POST mfa/setup', 'POST mfa/verify', 'POST mfa/disable', 'POST mfa/backup-codes',
   'POST oauth/start', 'POST oauth/callback',
 ])
@@ -138,8 +138,12 @@ export async function browserProxy(request: Request, path: string[], config: Bro
   let appServices: ReadonlySet<string>
   try { appServices = resolveBrowserServices(config.browserServices) } catch { return error('BROWSER_SERVICES_INVALID', 503) }
   if (path[0] !== 'v1' || !(SERVICES.has(path[1]) || appServices.has(path[1]) || authRoute) || path.some(part => !part || part === '.' || part === '..' || /[\\/%\u0000-\u001f]/.test(part))) return error('NOT_FOUND', 404)
-  const session = await getSession({ allowBearer: false })
-  if (!session && !(authRoute && PUBLIC_AUTH_ROUTES.has(authOperation)) && !PUBLIC_DATA_ROUTES.has(`${request.method} ${path.slice(1).join('/')}`)) return error('UNAUTHORIZED', 401)
+  // Storage's MemberEndUserOrPublicKey route returns only the application's media policy.
+  // Never attach a user credential or permit other anonymous storage operations.
+  const publicPolicy = request.method === 'GET' && path.length === 3 && path[1] === 'storage' &&
+    path[2] === 'policy' && !new URL(request.url).search
+  const session = publicPolicy ? null : await getSession({ allowBearer: false })
+  if (!session && !publicPolicy && !(authRoute && PUBLIC_AUTH_ROUTES.has(authOperation)) && !PUBLIC_DATA_ROUTES.has(`${request.method} ${path.slice(1).join('/')}`)) return error('UNAUTHORIZED', 401)
   const gateway = resolveGatewayUrl({ apiKey: key, ...config.client, gatewayUrl: config.browserGatewayUrl || process.env.NEXT_PUBLIC_SCALEMULE_GATEWAY_URL || config.client?.gatewayUrl })
   const target = new URL(`${gateway.replace(/\/$/, '')}/${path.map(encodeURIComponent).join('/')}`)
   target.search = new URL(request.url).search

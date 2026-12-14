@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.86
+
+- Account password and email changes use the Auth service's current routes. Failed credential checks no longer trigger a refresh and retry.
+- Call `useUser().prepareDataExport()`, sign in again to the same account within ten minutes, then call `exportData()` to get a temporary JSON download URL. This requires App Router cookie sessions and CSRF. Revoke the URL after downloading. Exports include account, session and linked provider data.
+- The cookie proxy can request the public Storage media policy with its publishable key before sign-in.
+
 ## 0.1.85
 
 - App Router and Pages Router use the shared SDK address validator. Compressed IPv6 visitor addresses now reach the gateway. A configured ingress header still takes precedence over all other address sources, and a missing or malformed final hop sends no visitor address.
