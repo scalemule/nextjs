@@ -25,6 +25,20 @@
  *   after Auth answered `LINK_REQUIRED`: JSON `{ password, mfa_code?,
  *   challenge_code?, challenge_token? }`. The page at `signInPath` shows that
  *   step when it is opened with `?link=1`.
+ * - Sign-in inside the card, without leaving the site (when ScaleMule staff
+ *   turned it on for the application; see `getLedveryNativeSignIn`), all JSON
+ *   from a page of this application:
+ *   - `POST <basePath>/email-start` `{ email }` emails a six-digit code;
+ *   - `POST <basePath>/email-finish` `{ email, code, attempt_id, next? }`
+ *     signs in, making the account the first time;
+ *   - `POST <basePath>/phone-start` `{ phone }` texts a code (only to the
+ *     countries the application texts);
+ *   - `POST <basePath>/phone-finish` `{ phone, code, attempt_id, next? }`;
+ *   - `POST <basePath>/phone-number` `{ phone }` keeps a phone number with the
+ *     signed-in person's account, unconfirmed (nobody is texted).
+ *   A finish answers `{ success: true, data: { next, is_new_user } }` with
+ *   the session in cookies, or `{ success: false, error: { code, message? } }`.
+ *   `LINK_REQUIRED` also carries `data.redirect`, the connect step.
  *
  * A failure returns the person to `signInPath?error=<code>&next=<path>` with
  * one of: `unavailable`, `expired`, `cancelled`, `denied`, `mfa_required`.
@@ -428,14 +442,128 @@ export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { 
     }
   }
 
+  /** A JSON request made by a page of this application. */
+  function fromOwnPage(request: Request): boolean {
+    return (
+      request.headers.get('origin') === origin &&
+      request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/json'
+    )
+  }
+
+  /** Auth's refusal as this route's answer: its code, and its sentence when it has one. */
+  function refusal(result: AuthAnswer, status: number, fallback: string): Response {
+    const code = typeof result.error?.code === 'string' && result.error.code.length <= 64 ? result.error.code : fallback
+    const message =
+      typeof result.error?.message === 'string' && result.error.message.length <= 300 ? result.error.message : undefined
+    return json({ success: false, error: message ? { code, message } : { code } }, status >= 400 && status < 600 ? status : 502)
+  }
+
+  const NATIVE: Record<string, { path: string; field: 'email' | 'phone'; finish: boolean }> = {
+    'email-start': { path: 'email-native/start', field: 'email', finish: false },
+    'email-finish': { path: 'email-native/finish', field: 'email', finish: true },
+    'phone-start': { path: 'phone-native/start', field: 'phone', finish: false },
+    'phone-finish': { path: 'phone-native/verify', field: 'phone', finish: true },
+  }
+
+  async function native(request: Request, action: string): Promise<Response> {
+    const step = NATIVE[action]
+    const refuse = (code: string, status: number) => json({ success: false, error: { code } }, status)
+    if (!fromOwnPage(request)) return refuse('FORBIDDEN', 403)
+    const input = (await request.json().catch(() => null)) as Record<string, unknown> | null
+    const text = (value: unknown, max: number) =>
+      typeof value === 'string' && value.trim() && value.length <= max ? value.trim() : undefined
+    const contact = text(input?.[step.field], step.field === 'email' ? 320 : 40)
+    if (!contact) return refuse(step.field === 'email' ? 'EMAIL_INVALID' : 'PHONE_NUMBER_INVALID', 400)
+    try {
+      if (!step.finish) {
+        const { response, result } = await auth(request, step.path, { [step.field]: contact })
+        if (!response.ok || result.success === false) return refusal(result, response.status, 'UNAVAILABLE')
+        const data = (result.data ?? {}) as Record<string, unknown>
+        return json(
+          {
+            success: true,
+            data: {
+              [step.field]: typeof data[step.field] === 'string' ? data[step.field] : contact,
+              attempt_id: data.attempt_id,
+              resend_after_seconds: data.resend_after_seconds,
+              expires_in_seconds: data.expires_in_seconds,
+            },
+          },
+          200
+        )
+      }
+
+      const code = text(input?.code, 16)
+      const attempt = text(input?.attempt_id, 64)
+      if (!code || !attempt) return refuse(step.field === 'email' ? 'EMAIL_CODE_INVALID' : 'PHONE_CODE_INVALID', 400)
+      const next = returnTo(text(input?.next, 2048))
+      // Another tab signed in meanwhile: the person is in, and the code is kept.
+      if (await hasActiveAccount(request)) return json({ success: true, data: { next, is_new_user: false } }, 200)
+      const { response, result } = await auth(request, step.path, { [step.field]: contact, code, attempt_id: attempt })
+      const challenge = result.data?.challenge_id
+      if (response.status === 409 && result.error?.code === 'LINK_REQUIRED' && challenge && UUID.test(challenge)) {
+        // The address already has an account here: the connect step, as after Ledvery.
+        const target = new URL(signInPath, origin)
+        target.search = new URLSearchParams({ link: '1' }).toString()
+        const headers = clearFlow(new Headers())
+        headers.append('Set-Cookie', flowCookie(LINK, challenge))
+        headers.append('Set-Cookie', flowCookie(NEXT, next))
+        return json(
+          { success: false, error: { code: 'LINK_REQUIRED' }, data: { redirect: target.pathname + target.search } },
+          409,
+          headers
+        )
+      }
+      if (!response.ok || result.success === false) return refusal(result, response.status, 'UNAVAILABLE')
+      const cookies = sessionCookies(result.data)
+      if (!cookies) return refuse('UNAVAILABLE', 503)
+      const headers = clearFlow(new Headers())
+      for (const cookie of cookies) headers.append('Set-Cookie', cookie)
+      await signedIn(result.data, step.field, request, headers)
+      return json({ success: true, data: { next, is_new_user: result.data?.is_new_user === true } }, 200, headers)
+    } catch {
+      return refuse('UNAVAILABLE', 503)
+    }
+  }
+
+  /** Keeps a phone number with the signed-in person's account, unconfirmed. */
+  async function phoneNumber(request: Request): Promise<Response> {
+    const refuse = (code: string, status: number) => json({ success: false, error: { code } }, status)
+    if (!fromOwnPage(request)) return refuse('FORBIDDEN', 403)
+    const session = readCookie(request, SESSION_COOKIE_NAME)
+    if (!session) return refuse('UNAUTHORIZED', 401)
+    const input = (await request.json().catch(() => null)) as Record<string, unknown> | null
+    const phone = typeof input?.phone === 'string' && input.phone.length <= 40 ? input.phone.trim() : undefined
+    if (phone === undefined) return refuse('PHONE_NUMBER_INVALID', 400)
+    try {
+      const response = await fetch(`${gateway()}/v1/auth/profile`, {
+        method: 'PATCH',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          ...buildClientContextHeaders(extractClientContext(request, config.clientContext)),
+          'x-api-key': apiKey(),
+          authorization: 'Bearer ' + session,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ phone }),
+      })
+      const result = (await response.json().catch(() => ({}))) as AuthAnswer & { data?: { phone?: unknown } }
+      if (!response.ok || result.success === false) return refusal(result, response.status, 'UNAVAILABLE')
+      return json({ success: true, data: { phone: typeof result.data?.phone === 'string' ? result.data.phone : null } }, 200)
+    } catch {
+      return refuse('UNAVAILABLE', 503)
+    }
+  }
+
   const POST: RouteHandler = async (request, context) => {
     const { action } = await context.params
+    if (action && Object.prototype.hasOwnProperty.call(NATIVE, action)) return native(request, action)
+    if (action === 'phone-number') return phoneNumber(request)
     if (action !== 'link') return new Response(null, { status: 404 })
     const refuse = (code: string, status: number) => json({ success: false, error: { code } }, status)
-    if (
-      request.headers.get('origin') !== origin ||
-      request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json'
-    ) {
+    if (!fromOwnPage(request)) {
       return refuse('FORBIDDEN', 403)
     }
     const challenge = readCookie(request, LINK)

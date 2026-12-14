@@ -29,7 +29,7 @@ afterEach(() => {
 describe('getLedverySignInMethods', () => {
   it("asks Ledvery's public route for the client and answers the methods in the card's order", async () => {
     fetcher.mockResolvedValueOnce(answer({ client_id: 'yousnaps', methods: ['email', 'apple', 'google'] }))
-    expect(await getLedverySignInMethods({ clientId: 'yousnaps' })).toEqual(['google', 'apple', 'email'])
+    expect(await getLedverySignInMethods({ clientId: 'yousnaps' })).toEqual(['email', 'google', 'apple'])
 
     const [url, init] = fetcher.mock.calls[0]
     expect(url).toBe('https://api.ledvery.com/clients/yousnaps/sign-in-methods')
@@ -45,12 +45,12 @@ describe('getLedverySignInMethods', () => {
     fetcher.mockResolvedValueOnce(
       answer({ client_id: 'a', methods: ['passkey', 'google', 'GOOGLE', 'google', 'facebook', 7, null, 'гугл'] })
     )
-    expect(await getLedverySignInMethods({ clientId: 'a' })).toEqual(['google', 'facebook'])
+    expect(await getLedverySignInMethods({ clientId: 'a' })).toEqual(['facebook', 'google'])
   })
 
   it('accepts the answer inside a data envelope', async () => {
     fetcher.mockResolvedValueOnce(answer({ success: true, data: { client_id: 'b', methods: ['apple', 'email'] } }))
-    expect(await getLedverySignInMethods({ clientId: 'b' })).toEqual(['apple', 'email'])
+    expect(await getLedverySignInMethods({ clientId: 'b' })).toEqual(['email', 'apple'])
   })
 
   it('encodes the client id and uses the issuer it is given, else SCALEMULE_LEDVERY_ISSUER', async () => {
@@ -71,14 +71,14 @@ describe('getLedverySignInMethods', () => {
       .mockResolvedValueOnce(answer({ methods: ['apple'] }))
       .mockResolvedValueOnce(answer({ methods: ['google', 'apple', 'email'] }))
 
-    expect(await getLedverySignInMethods({ clientId: 'one' })).toEqual(['google', 'email'])
+    expect(await getLedverySignInMethods({ clientId: 'one' })).toEqual(['email', 'google'])
     expect(await getLedverySignInMethods({ clientId: 'two' })).toEqual(['apple'])
     vi.setSystemTime(new Date('2026-12-13T12:00:29Z'))
-    expect(await getLedverySignInMethods({ clientId: 'one' })).toEqual(['google', 'email'])
+    expect(await getLedverySignInMethods({ clientId: 'one' })).toEqual(['email', 'google'])
     expect(fetcher).toHaveBeenCalledTimes(2)
 
     vi.setSystemTime(new Date('2026-12-13T12:00:31Z'))
-    expect(await getLedverySignInMethods({ clientId: 'one' })).toEqual(['google', 'apple', 'email'])
+    expect(await getLedverySignInMethods({ clientId: 'one' })).toEqual(['email', 'google', 'apple'])
     expect(fetcher).toHaveBeenCalledTimes(3)
   })
 
@@ -89,11 +89,11 @@ describe('getLedverySignInMethods', () => {
     const second = getLedverySignInMethods({ clientId: 'c' })
     release(answer({ methods: ['google', 'email'] }))
     const [a, b] = await Promise.all([first, second])
-    expect(a).toEqual(['google', 'email'])
-    expect(b).toEqual(['google', 'email'])
+    expect(a).toEqual(['email', 'google'])
+    expect(b).toEqual(['email', 'google'])
     expect(fetcher).toHaveBeenCalledTimes(1)
     a.push('apple')
-    expect(await getLedverySignInMethods({ clientId: 'c' })).toEqual(['google', 'email'])
+    expect(await getLedverySignInMethods({ clientId: 'c' })).toEqual(['email', 'google'])
   })
 
   it('answers Google and email when Ledvery cannot say, and keeps that for 30 seconds', async () => {

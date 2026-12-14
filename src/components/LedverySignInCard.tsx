@@ -8,27 +8,75 @@
  * // a client component on the sign-in page
  * import { LedverySignInCard } from '@scalemule/nextjs'
  *
- * <LedverySignInCard methods={methods} next="/dashboard" />
+ * <LedverySignInCard methods={methods} inCard={inCard} appName="Example" next="/dashboard" />
  * ```
  *
- * `methods` usually comes from `getLedverySignInMethods({ clientId })`
- * (`@scalemule/nextjs/server`) in the page's server component, so a change
- * ScaleMule staff make shows within a minute. Each button is a link to the
- * start route of `createLedverySignInRoutes`; the card adds the visitor id when
- * the person picks one, as `startLedverySignIn` does.
+ * `methods` usually comes from `getLedverySignInMethods({ clientId })` and
+ * `inCard` from `getLedveryNativeSignIn()` (`@scalemule/nextjs/server`), both
+ * in the page's server component, so a change ScaleMule staff make shows
+ * within a minute.
+ *
+ * - With `inCard` on, the first button is "Use phone or email" (or "Use
+ *   email"): the person types an address or a number, gets a six-digit code
+ *   and is signed in without leaving the site, through the routes of
+ *   `createLedverySignInRoutes`. The Phone tab offers only the countries the
+ *   application texts; Email is shown first unless the browser's time zone is
+ *   in the United States or Canada. A new email account may then add a phone
+ *   number, kept unconfirmed.
+ * - Facebook, Google and Apple are links to the start route; the card adds
+ *   the visitor id when the person picks one, as `startLedverySignIn` does.
  *
  * The card styles itself (inline variables and a scoped style element) and
  * does not depend on the application's CSS. It takes the page's font.
  */
 
-import React, { useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import React, {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 import { getProxyAnonymousId } from '../hooks/useAuth'
 import { orderLedverySignInMethods, type LedverySignInMethod } from '../ledvery-methods'
 import { LOCKUP_DOTS, LOCKUP_LINES, LOCKUP_SHAPES, LOCKUP_VIEWBOX } from './ledvery-lockup'
+import {
+  PHONE_COUNTRY_OPTIONS,
+  browserTimeZone,
+  composePhoneNumber,
+  countryOfTimeZone,
+  displayPhoneNumber,
+  inUsOrCanada,
+  signInCountries,
+  type PhoneCountryOption,
+} from './ledvery-phone'
+
+/** What the card may offer inside itself (`getLedveryNativeSignIn()`). */
+export interface LedveryInCardSignIn {
+  email: boolean
+  phone: boolean
+  /** Country calling codes the application texts; `['1']` is the United States and Canada. */
+  phoneCountryCodes: readonly string[]
+}
 
 export interface LedverySignInCardProps {
-  /** The methods to show. Always shown in the order Google, Apple, Facebook, email; unknown names are ignored. */
+  /** The methods to show. Always shown in the order email, Facebook, Google, Apple; unknown names are ignored. */
   methods: readonly LedverySignInMethod[]
+  /**
+   * Sign-in inside the card, from `getLedveryNativeSignIn()`. Needs `email`
+   * among `methods` (the shared account Ledvery keeps). Default: none, and
+   * the email button opens Ledvery's page.
+   */
+  inCard?: LedveryInCardSignIn
+  /** The application's name, for the line under the buttons. */
+  appName?: string
+  /** Which tab "Use phone or email" opens on. Default: Phone in the United States and Canada (by time zone), else Email. */
+  defaultContact?: 'phone' | 'email'
+  /** After a new account is made with an email address, offer to add a phone number (kept unconfirmed). Default `true`. */
+  offerPhoneNumber?: boolean
   /** Default `light`. */
   theme?: 'light' | 'dark'
   /** The colour behind the card. Ledvery's name sits on the card's top edge over this colour. Default white (light) or `#14161B` (dark). */
@@ -38,23 +86,24 @@ export interface LedverySignInCardProps {
   /** Where `createLedverySignInRoutes` is mounted. Default `/api/auth/ledvery`. */
   basePath?: string
   /**
-   * The address each button opens. Default
+   * The address each link button opens. Default
    * `<basePath>/start?provider=<method>&next=<next>`. The card adds the
    * visitor id to a same-site address when the person picks a button.
    */
   startHref?: (method: LedverySignInMethod) => string
   /**
-   * Runs when the person picks a method, before the browser leaves: for
-   * analytics or saving what the page knows. Return `false` (or throw) to stay
-   * on the page; the buttons then work again.
+   * Runs when the person picks a method, before the browser leaves or the
+   * card asks for an address or number (`email` for "Use phone or email"):
+   * for analytics or saving what the page knows. Return `false` (or throw) to
+   * stay; the buttons then work again.
    */
   onSelect?: (method: LedverySignInMethod) => void | boolean | Promise<void | boolean>
   /** Turns every button off, for example while another form on the page is sending. */
   disabled?: boolean
   /**
-   * The line under the buttons. Default: which of Google and Apple will ask
-   * the person to continue to Ledvery; none when neither is shown. Pass
-   * `null` for none.
+   * The line under the buttons. Default: that the application uses Ledvery to
+   * keep sign-in secure, and which of Facebook, Google and Apple will ask the
+   * person to continue to Ledvery. Pass `null` for none.
    */
   footnote?: ReactNode
   className?: string
@@ -80,6 +129,11 @@ const THEMES = {
     muted: '#4F5A70',
     apple: '#000000',
     lockup: '#0B3477',
+    primary: '#0B3477',
+    onPrimary: '#FFFFFF',
+    link: '#0B3477',
+    segment: '#E6EBF3',
+    error: '#B42318',
   },
   dark: {
     surface: '#14161B',
@@ -93,38 +147,74 @@ const THEMES = {
     muted: '#AEB6C6',
     apple: '#FFFFFF',
     lockup: '#FFFFFF',
+    primary: '#F3F5FA',
+    onPrimary: '#14203A',
+    link: '#9DB8FF',
+    segment: '#12141A',
+    error: '#FDA29B',
   },
 } as const
 
 const CSS = `
-.sm-ledvery-card{box-sizing:border-box;width:100%;min-width:0;padding-top:14px}
+.sm-ledvery-card{box-sizing:border-box;width:100%;min-width:0;padding-top:18px}
 .sm-ledvery-card *,.sm-ledvery-card *::before,.sm-ledvery-card *::after{box-sizing:border-box}
-.sm-ledvery-card__tray{position:relative;margin:0;border:1px solid var(--sm-lc-border);border-radius:22px;background:var(--sm-lc-tray);padding:26px 16px 16px;box-shadow:inset 0 0 0 4px var(--sm-lc-ring)}
-.sm-ledvery-card__notch{position:absolute;top:-15px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;margin:0;padding:0 12px;background:linear-gradient(to bottom,var(--sm-lc-surface) 0 15px,var(--sm-lc-tray) 15px 100%);white-space:nowrap}
+.sm-ledvery-card__tray{position:relative;margin:0;border:1px solid var(--sm-lc-border);border-radius:22px;background:var(--sm-lc-tray);padding:30px 16px 16px;box-shadow:inset 0 0 0 4px var(--sm-lc-ring)}
+.sm-ledvery-card__notch{position:absolute;top:-18px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:7px;margin:0;padding:0 13px;background:linear-gradient(to bottom,var(--sm-lc-surface) 0 18px,var(--sm-lc-tray) 18px 100%);white-space:nowrap}
 .sm-ledvery-card__lock{display:block;flex:none}
-.sm-ledvery-card__secured{font-size:12px;font-weight:500;line-height:normal;color:var(--sm-lc-muted)}
-.sm-ledvery-card__lockup{display:block;flex:none;width:76px;height:30px;margin-left:-4px;color:var(--sm-lc-lockup)}
+.sm-ledvery-card__secured{font-size:13px;font-weight:500;line-height:normal;color:var(--sm-lc-muted)}
+.sm-ledvery-card__lockup{display:block;flex:none;width:91px;height:36px;margin-left:-5px;color:var(--sm-lc-lockup)}
 .sm-ledvery-card__list{display:flex;flex-direction:column;gap:10px;margin:0;padding:0}
 .sm-ledvery-card__button{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:48px;margin:0;padding:0 14px;border:1px solid var(--sm-lc-btn-border);border-radius:12px;background:var(--sm-lc-btn-bg);font-family:inherit;font-size:15px;font-weight:600;line-height:normal;letter-spacing:normal;color:var(--sm-lc-text);text-decoration:none;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background-color .15s ease,border-color .15s ease}
 .sm-ledvery-card__button:hover{color:var(--sm-lc-text);text-decoration:none}
-.sm-ledvery-card__button:not([aria-disabled="true"]):hover{background:var(--sm-lc-btn-hover);border-color:var(--sm-lc-border)}
+.sm-ledvery-card__button:not([aria-disabled="true"]):not(:disabled):hover{background:var(--sm-lc-btn-hover);border-color:var(--sm-lc-border)}
 .sm-ledvery-card__button:focus{outline:none}
-.sm-ledvery-card__button:focus-visible{outline:2px solid var(--sm-lc-text);outline-offset:2px}
-.sm-ledvery-card__button[aria-disabled="true"]{cursor:not-allowed;opacity:.55}
+.sm-ledvery-card__button:focus-visible,.sm-ledvery-card__primary:focus-visible,.sm-ledvery-card__link:focus-visible,.sm-ledvery-card__back:focus-visible,.sm-ledvery-card__segment button:focus-visible{outline:2px solid var(--sm-lc-text);outline-offset:2px}
+.sm-ledvery-card__button[aria-disabled="true"],.sm-ledvery-card__button:disabled{cursor:not-allowed;opacity:.55}
 .sm-ledvery-card__button[aria-busy="true"]{cursor:progress;opacity:1}
 .sm-ledvery-card__mark{display:block;flex:none}
 .sm-ledvery-card__label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sm-ledvery-card__spinner{display:block;flex:none;width:18px;height:18px;border:2px solid var(--sm-lc-btn-border);border-top-color:var(--sm-lc-text);border-radius:50%;animation:sm-ledvery-card-spin .8s linear infinite}
 .sm-ledvery-card__note{margin:14px 4px 0;padding:0;font-size:12px;font-weight:400;line-height:1.5;text-align:center;color:var(--sm-lc-muted)}
+.sm-ledvery-card__head{display:flex;align-items:center;gap:4px;margin:-6px 0 12px -10px}
+.sm-ledvery-card__back{display:flex;align-items:center;justify-content:center;flex:none;width:44px;height:44px;margin:0;padding:0;border:0;border-radius:12px;background:transparent;color:var(--sm-lc-text);cursor:pointer}
+.sm-ledvery-card__title{margin:0;font-size:17px;font-weight:650;line-height:1.3;color:var(--sm-lc-text)}
+.sm-ledvery-card__text{margin:0 0 14px;font-size:14px;line-height:1.5;color:var(--sm-lc-muted)}
+.sm-ledvery-card__text strong{font-weight:600;color:var(--sm-lc-text);overflow-wrap:anywhere}
+.sm-ledvery-card__segment{display:flex;gap:4px;margin:0 0 14px;padding:4px;border-radius:12px;background:var(--sm-lc-segment)}
+.sm-ledvery-card__segment button{flex:1;height:36px;margin:0;padding:0;border:0;border-radius:9px;background:transparent;font-family:inherit;font-size:14px;font-weight:600;color:var(--sm-lc-muted);cursor:pointer}
+.sm-ledvery-card__segment button[aria-pressed="true"]{background:var(--sm-lc-btn-bg);color:var(--sm-lc-text);box-shadow:0 1px 2px rgba(20,32,58,.12)}
+.sm-ledvery-card__form{display:flex;flex-direction:column;gap:10px;margin:0}
+.sm-ledvery-card__row{display:flex;gap:8px}
+.sm-ledvery-card__field{display:block;width:100%;min-width:0;height:48px;margin:0;padding:0 14px;border:1px solid var(--sm-lc-btn-border);border-radius:12px;background:var(--sm-lc-btn-bg);font-family:inherit;font-size:16px;line-height:normal;color:var(--sm-lc-text)}
+.sm-ledvery-card__field:focus{outline:2px solid #4C7DFF;outline-offset:0;border-color:transparent}
+.sm-ledvery-card__field[aria-invalid="true"]{border-color:var(--sm-lc-error)}
+select.sm-ledvery-card__field{flex:none;width:auto;max-width:46%;padding:0 10px}
+.sm-ledvery-card__code{text-align:center;font-size:24px;font-weight:600;letter-spacing:.35em;font-variant-numeric:tabular-nums}
+.sm-ledvery-card__primary{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:48px;margin:0;padding:0 14px;border:0;border-radius:12px;background:var(--sm-lc-primary);font-family:inherit;font-size:15px;font-weight:600;color:var(--sm-lc-on-primary);cursor:pointer}
+.sm-ledvery-card__primary:disabled{cursor:progress;opacity:.7}
+.sm-ledvery-card__primary .sm-ledvery-card__spinner{border-color:rgba(127,127,127,.45);border-top-color:var(--sm-lc-on-primary)}
+.sm-ledvery-card__link{display:inline;margin:0;padding:0;border:0;background:none;font-family:inherit;font-size:13px;font-weight:600;color:var(--sm-lc-link);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.sm-ledvery-card__link:disabled{color:var(--sm-lc-muted);text-decoration:none;cursor:default}
+.sm-ledvery-card__hint{margin:2px 2px 0;font-size:12px;line-height:1.5;color:var(--sm-lc-muted)}
+.sm-ledvery-card__error{margin:0 2px;font-size:13px;line-height:1.45;color:var(--sm-lc-error)}
+.sm-ledvery-card__links{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin:4px 2px 0}
 @keyframes sm-ledvery-card-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.sm-ledvery-card__spinner{animation-duration:2.4s}}
 `
 
+/** "A", "A and B", "A, B and C". */
+function joinNames(names: readonly string[]): string {
+  if (names.length < 2) return names.join('')
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
 /** The line under the buttons when the application gives none. */
-export function defaultLedveryFootnote(methods: readonly LedverySignInMethod[]): string | null {
-  const asking = (['google', 'apple'] as const).filter((method) => methods.includes(method)).map((method) => LABELS[method])
-  if (!asking.length) return null
-  return `${asking.join(' and ')} will ask you to continue to Ledvery, the account that keeps this sign-in secure.`
+export function defaultLedveryFootnote(methods: readonly LedverySignInMethod[], appName?: string): string {
+  const asking = (['facebook', 'google', 'apple'] as const).filter((method) => methods.includes(method)).map((method) => LABELS[method])
+  const who = appName?.trim() || 'This site'
+  return asking.length
+    ? `${who} uses Ledvery to keep your sign-in secure, so ${joinNames(asking)} will ask you to continue to Ledvery.`
+    : `${who} uses Ledvery to keep your sign-in secure.`
 }
 
 function startPath(method: LedverySignInMethod, basePath: string, next: string | undefined): string {
@@ -147,12 +237,75 @@ async function withVisitor(href: string): Promise<string> {
   }
 }
 
+/** What a route of `createLedverySignInRoutes` answered. */
+interface RouteAnswer {
+  ok: boolean
+  status: number
+  code?: string
+  message?: string
+  data: Record<string, unknown>
+}
+
+/** Sends JSON to a route of `createLedverySignInRoutes`, with the visitor id. */
+async function postRoute(basePath: string, action: string, body: Record<string, unknown>): Promise<RouteAnswer> {
+  const headers: Record<string, string> = { 'content-type': 'application/json' }
+  try {
+    const visitor = await getProxyAnonymousId()
+    if (visitor) headers['x-anonymous-id'] = visitor
+  } catch {
+    // The sign-in works without the visit.
+  }
+  try {
+    const response = await fetch(`${basePath.replace(/\/+$/, '')}/${action}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      body: JSON.stringify(body),
+    })
+    const answer = (await response.json().catch(() => ({}))) as {
+      success?: boolean
+      data?: Record<string, unknown>
+      error?: { code?: unknown; message?: unknown }
+    }
+    return {
+      ok: response.ok && answer.success !== false,
+      status: response.status,
+      code: typeof answer.error?.code === 'string' ? answer.error.code : undefined,
+      message: typeof answer.error?.message === 'string' ? answer.error.message : undefined,
+      data: answer.data && typeof answer.data === 'object' ? answer.data : {},
+    }
+  } catch {
+    return { ok: false, status: 0, code: 'NETWORK', data: {} }
+  }
+}
+
+/** A sentence for a refusal: Auth's own when it gave one. */
+function sentenceFor(answer: RouteAnswer, via: 'email' | 'phone'): string {
+  if (answer.message) return answer.message
+  switch (answer.code) {
+    case 'EMAIL_INVALID':
+      return 'Enter your email address, like name@example.com.'
+    case 'PHONE_NUMBER_INVALID':
+      return 'Enter your phone number with its area code.'
+    case 'EMAIL_CODE_INVALID':
+    case 'PHONE_CODE_INVALID':
+      return 'That code is not right or has expired. Check the newest one, or ask for a new code.'
+    case 'NETWORK':
+      return 'We could not reach the server. Check your connection and try again.'
+    default:
+      if (answer.status === 429) return 'Too many tries. Wait a minute and try again.'
+      return via === 'phone'
+        ? 'Something went wrong on our side. Try again in a moment, or use your email.'
+        : 'Something went wrong on our side. Try again in a moment.'
+  }
+}
+
 function LockIcon({ color }: { color: string }) {
   return (
     <svg
       className="sm-ledvery-card__lock"
-      width="13"
-      height="13"
+      width="14"
+      height="14"
       viewBox="0 0 24 24"
       fill="none"
       stroke={color}
@@ -184,6 +337,35 @@ function LedveryLockup() {
           <path key={index} d={d} />
         ))}
       </g>
+    </svg>
+  )
+}
+
+function PersonIcon({ color }: { color: string }) {
+  return (
+    <svg
+      className="sm-ledvery-card__mark"
+      width="19"
+      height="19"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke={color}
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4.5 20.5c1.4-3.6 4.2-5.5 7.5-5.5s6.1 1.9 7.5 5.5" />
+    </svg>
+  )
+}
+
+function BackIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <path d="M15 5l-7 7 7 7" />
     </svg>
   )
 }
@@ -233,8 +415,25 @@ function MethodMark({ method, text, apple }: { method: LedverySignInMethod; text
   }
 }
 
+type Step = 'start' | 'contact' | 'code' | 'phone-number'
+type Via = 'email' | 'phone'
+
+/** A code that was sent: where, for which ask, and when another may be asked for. */
+interface Sent {
+  via: Via
+  to: string
+  attempt: string
+  resendAt: number
+}
+
+const CODE_DIGITS = 6
+
 export function LedverySignInCard({
   methods,
+  inCard,
+  appName,
+  defaultContact,
+  offerPhoneNumber = true,
   theme = 'light',
   surface,
   next,
@@ -246,12 +445,29 @@ export function LedverySignInCard({
   className,
 }: LedverySignInCardProps) {
   const notchId = useId()
-  const [pending, setPending] = useState<LedverySignInMethod | null>(null)
+  const errorId = useId()
+  const [pending, setPending] = useState<LedverySignInMethod | 'contact' | null>(null)
   // Set at once, so a double click cannot start two sign-ins before a render.
   const going = useRef(false)
   // The page address is known only in the browser; the first render (on the
   // server and in the browser alike) leaves it to the route's default.
   const [here, setHere] = useState<string | undefined>(undefined)
+
+  const [step, setStep] = useState<Step>('start')
+  const [via, setVia] = useState<Via>('email')
+  const [email, setEmail] = useState('')
+  const [country, setCountry] = useState('US')
+  const [phone, setPhone] = useState('')
+  const [sent, setSent] = useState<Sent | null>(null)
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [now, setNow] = useState(() => Date.now())
+  const [afterNext, setAfterNext] = useState('/')
+  const [extraCountry, setExtraCountry] = useState('US')
+  const [extraPhone, setExtraPhone] = useState('')
+  const field = useRef<HTMLInputElement | null>(null)
+  const tried = useRef('')
 
   useEffect(() => {
     setHere(window.location.pathname + window.location.search)
@@ -260,13 +476,34 @@ export function LedverySignInCard({
       if (!event.persisted) return
       going.current = false
       setPending(null)
+      setBusy(false)
     }
     window.addEventListener('pageshow', restored)
     return () => window.removeEventListener('pageshow', restored)
   }, [])
 
+  useEffect(() => {
+    if (step === 'start') return
+    field.current?.focus()
+  }, [step, via])
+
+  useEffect(() => {
+    if (step !== 'code') return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [step])
+
   const shown = orderLedverySignInMethods(methods)
   if (!shown.length) return null
+
+  // Inside the card only with the shared account Ledvery keeps (`email`).
+  const emailInCard = Boolean(inCard?.email) && shown.includes('email')
+  const phoneCountries = inCard?.phone && shown.includes('email') ? signInCountries(inCard.phoneCountryCodes ?? []) : []
+  const phoneInCard = phoneCountries.length > 0
+  const contactInCard = emailInCard || phoneInCard
+  const linked = shown.filter((method) => method !== 'email' || !emailInCard)
+  const contactLabel = emailInCard && phoneInCard ? 'Use phone or email' : emailInCard ? 'Use email' : 'Use phone'
+  const onlyUsAndCanada = phoneCountries.every((option) => option.iso === 'US' || option.iso === 'CA')
 
   const colors = THEMES[theme === 'dark' ? 'dark' : 'light']
   const variables = {
@@ -280,6 +517,11 @@ export function LedverySignInCard({
     '--sm-lc-text': colors.text,
     '--sm-lc-muted': colors.muted,
     '--sm-lc-lockup': colors.lockup,
+    '--sm-lc-primary': colors.primary,
+    '--sm-lc-on-primary': colors.onPrimary,
+    '--sm-lc-link': colors.link,
+    '--sm-lc-segment': colors.segment,
+    '--sm-lc-error': colors.error,
   } as CSSProperties
 
   const hrefFor = (method: LedverySignInMethod, current: string | undefined) =>
@@ -305,7 +547,414 @@ export function LedverySignInCard({
     }
   }
 
-  const note = footnote === undefined ? defaultLedveryFootnote(shown) : footnote
+  async function openContact() {
+    if (disabled || going.current) return
+    going.current = true
+    setPending('contact')
+    let stayHere = false
+    try {
+      stayHere = Boolean(onSelect) && (await onSelect?.('email')) === false
+    } catch {
+      stayHere = true
+    }
+    going.current = false
+    setPending(null)
+    if (stayHere) return
+    const zone = browserTimeZone()
+    const preferPhone = defaultContact ? defaultContact === 'phone' : inUsOrCanada(zone)
+    setVia(phoneInCard && (preferPhone || !emailInCard) ? 'phone' : 'email')
+    const guess = countryOfTimeZone(zone)
+    setCountry(phoneCountries.find((option) => option.iso === guess)?.iso ?? phoneCountries[0]?.iso ?? 'US')
+    setError(null)
+    setStep('contact')
+  }
+
+  const dialOf = (options: readonly PhoneCountryOption[], iso: string) =>
+    options.find((option) => option.iso === iso)?.dial ?? options[0]?.dial ?? '1'
+
+  /** Asks for a code to `contact`; on success the code step shows. */
+  async function requestCode(channel: Via, contact: string): Promise<void> {
+    setBusy(true)
+    setError(null)
+    const answer = await postRoute(basePath, `${channel}-start`, { [channel]: contact })
+    setBusy(false)
+    const attempt = typeof answer.data.attempt_id === 'string' ? answer.data.attempt_id : ''
+    if (!answer.ok || !attempt) {
+      setError(sentenceFor(answer.ok ? { ...answer, ok: false, code: 'UNAVAILABLE' } : answer, channel))
+      field.current?.focus()
+      return
+    }
+    const wait = typeof answer.data.resend_after_seconds === 'number' ? answer.data.resend_after_seconds : 30
+    const to = typeof answer.data[channel] === 'string' ? (answer.data[channel] as string) : contact
+    setSent({ via: channel, to, attempt, resendAt: Date.now() + wait * 1000 })
+    setNow(Date.now())
+    setCode('')
+    tried.current = ''
+    setStep('code')
+  }
+
+  function sendCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    if (via === 'email') {
+      const typed = email.trim()
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(typed) || typed.length > 320) {
+        setError('Enter your email address, like name@example.com.')
+        field.current?.focus()
+        return
+      }
+      void requestCode('email', typed)
+      return
+    }
+    const number = composePhoneNumber(dialOf(phoneCountries, country), phone)
+    if (number.replace(/\D/g, '').length < 8) {
+      setError('Enter your phone number with its area code.')
+      field.current?.focus()
+      return
+    }
+    void requestCode('phone', number)
+  }
+
+  async function finish(value: string) {
+    if (!sent || busy) return
+    setBusy(true)
+    setError(null)
+    const answer = await postRoute(basePath, `${sent.via}-finish`, {
+      [sent.via]: sent.to,
+      code: value,
+      attempt_id: sent.attempt,
+      next: next ?? here,
+    })
+    if (answer.ok) {
+      const target = typeof answer.data.next === 'string' && answer.data.next.startsWith('/') ? answer.data.next : '/'
+      if (answer.data.is_new_user === true && sent.via === 'email' && offerPhoneNumber) {
+        const guess = countryOfTimeZone(browserTimeZone())
+        setExtraCountry(PHONE_COUNTRY_OPTIONS.some((option) => option.iso === guess) && guess ? guess : 'US')
+        setAfterNext(target)
+        setBusy(false)
+        setStep('phone-number')
+        return
+      }
+      // The spinner stays while the browser leaves.
+      window.location.assign(target)
+      return
+    }
+    const redirect = answer.data.redirect
+    if (answer.code === 'LINK_REQUIRED' && typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//')) {
+      window.location.assign(redirect)
+      return
+    }
+    // A code alone does not pass two-step verification: the password page does.
+    if (
+      (answer.code === 'PASSWORD_SIGN_IN_REQUIRED' || answer.code === 'MFA_REQUIRED' || answer.code === 'MFA_SETUP_REQUIRED') &&
+      shown.includes('email')
+    ) {
+      window.location.assign(await withVisitor(hrefFor('email', window.location.pathname + window.location.search)))
+      return
+    }
+    setBusy(false)
+    setError(sentenceFor(answer, sent.via))
+    setCode('')
+    field.current?.focus()
+  }
+
+  function typeCode(value: string) {
+    const digits = value.replace(/\D/g, '').slice(0, CODE_DIGITS)
+    setCode(digits)
+    if (digits.length === CODE_DIGITS && digits !== tried.current) {
+      tried.current = digits
+      void finish(digits)
+    }
+  }
+
+  function submitCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (code.length !== CODE_DIGITS) {
+      setError(`Enter the ${CODE_DIGITS}-digit code.`)
+      field.current?.focus()
+      return
+    }
+    tried.current = code
+    void finish(code)
+  }
+
+  async function savePhoneNumber(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    if (!extraPhone.trim()) {
+      window.location.assign(afterNext)
+      return
+    }
+    const number = composePhoneNumber(dialOf(PHONE_COUNTRY_OPTIONS, extraCountry), extraPhone)
+    if (number.replace(/\D/g, '').length < 8) {
+      setError('Check the number, or skip this step.')
+      field.current?.focus()
+      return
+    }
+    setBusy(true)
+    setError(null)
+    const answer = await postRoute(basePath, 'phone-number', { phone: number })
+    if (!answer.ok) {
+      setBusy(false)
+      setError(answer.status === 400 ? "That number doesn't look right. Check it, or skip this step." : sentenceFor(answer, 'email'))
+      field.current?.focus()
+      return
+    }
+    window.location.assign(afterNext)
+  }
+
+  function back(to: Step) {
+    if (busy) return
+    setError(null)
+    setStep(to)
+  }
+
+  const note = footnote === undefined ? defaultLedveryFootnote(shown, appName) : footnote
+  const errorLine = error ? (
+    <p className="sm-ledvery-card__error" id={errorId} role="alert">
+      {error}
+    </p>
+  ) : null
+  const fieldProps = {
+    'aria-invalid': error ? (true as const) : undefined,
+    'aria-describedby': error ? errorId : undefined,
+  }
+  const spinner = <span className="sm-ledvery-card__spinner" aria-hidden="true" />
+  const head = (title: string, to: Step | null) => (
+    <div className="sm-ledvery-card__head">
+      {to ? (
+        <button type="button" className="sm-ledvery-card__back" aria-label="Back" onClick={() => back(to)}>
+          <BackIcon />
+        </button>
+      ) : null}
+      <h3 className="sm-ledvery-card__title" style={to ? undefined : { marginLeft: 10 }}>
+        {title}
+      </h3>
+    </div>
+  )
+
+  let content: ReactNode
+  if (step === 'contact' && contactInCard) {
+    content = (
+      <>
+        {head(contactLabel, 'start')}
+        {emailInCard && phoneInCard ? (
+          <div className="sm-ledvery-card__segment" role="group" aria-label="Get a code by">
+            {(['phone', 'email'] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={via === option}
+                onClick={() => {
+                  setVia(option)
+                  setError(null)
+                }}
+              >
+                {option === 'phone' ? 'Phone' : 'Email'}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <form className="sm-ledvery-card__form" noValidate onSubmit={sendCode}>
+          {via === 'phone' ? (
+            <div className="sm-ledvery-card__row">
+              <select
+                className="sm-ledvery-card__field"
+                aria-label="Country"
+                value={country}
+                onChange={(event) => setCountry(event.target.value)}
+              >
+                {phoneCountries.map((option) => (
+                  <option key={option.iso} value={option.iso}>
+                    {option.iso.startsWith('+') ? option.name : `${option.iso} +${option.dial}`}
+                  </option>
+                ))}
+              </select>
+              <input
+                ref={field}
+                className="sm-ledvery-card__field"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel-national"
+                placeholder="Phone number"
+                aria-label="Phone number"
+                maxLength={32}
+                value={phone}
+                onChange={(event) => setPhone(event.target.value)}
+                {...fieldProps}
+              />
+            </div>
+          ) : (
+            <input
+              ref={field}
+              className="sm-ledvery-card__field"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="Email address"
+              aria-label="Email address"
+              maxLength={320}
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              {...fieldProps}
+            />
+          )}
+          {errorLine}
+          <button type="submit" className="sm-ledvery-card__primary" disabled={busy} aria-busy={busy || undefined}>
+            {busy ? spinner : null}
+            Send code
+          </button>
+          <p className="sm-ledvery-card__hint">
+            {via === 'phone'
+              ? onlyUsAndCanada
+                ? 'We text a 6-digit code to US and Canadian numbers. Message and data rates may apply.'
+                : 'We text you a 6-digit code. Message and data rates may apply.'
+              : 'We email you a 6-digit code. No password needed.'}
+          </p>
+        </form>
+      </>
+    )
+  } else if (step === 'code' && sent) {
+    const wait = Math.max(0, Math.ceil((sent.resendAt - now) / 1000))
+    content = (
+      <>
+        {head(sent.via === 'email' ? 'Check your email' : 'Check your messages', 'contact')}
+        <p className="sm-ledvery-card__text">
+          Enter the 6-digit code we sent to{' '}
+          <strong>{sent.via === 'phone' ? displayPhoneNumber(sent.to) : sent.to}</strong>.
+        </p>
+        <form className="sm-ledvery-card__form" noValidate onSubmit={submitCode}>
+          <input
+            ref={field}
+            className="sm-ledvery-card__field sm-ledvery-card__code"
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            aria-label="6-digit code"
+            maxLength={CODE_DIGITS + 4}
+            value={code}
+            onChange={(event) => typeCode(event.target.value)}
+            {...fieldProps}
+          />
+          {errorLine}
+          <button type="submit" className="sm-ledvery-card__primary" disabled={busy} aria-busy={busy || undefined}>
+            {busy ? spinner : null}
+            Continue
+          </button>
+          <div className="sm-ledvery-card__links">
+            <button
+              type="button"
+              className="sm-ledvery-card__link"
+              disabled={busy || wait > 0}
+              onClick={() => void requestCode(sent.via, sent.to)}
+            >
+              {wait > 0 ? `Send a new code in 0:${String(wait).padStart(2, '0')}` : 'Send a new code'}
+            </button>
+            <button type="button" className="sm-ledvery-card__link" disabled={busy} onClick={() => back('contact')}>
+              {sent.via === 'email' ? 'Use another email' : 'Use another number'}
+            </button>
+          </div>
+        </form>
+      </>
+    )
+  } else if (step === 'phone-number') {
+    content = (
+      <>
+        {head('Add a phone number?', null)}
+        <p className="sm-ledvery-card__text">Optional. It stays with your account, and we won't text it.</p>
+        <form className="sm-ledvery-card__form" noValidate onSubmit={savePhoneNumber}>
+          <div className="sm-ledvery-card__row">
+            <select
+              className="sm-ledvery-card__field"
+              aria-label="Country"
+              value={extraCountry}
+              onChange={(event) => setExtraCountry(event.target.value)}
+            >
+              {PHONE_COUNTRY_OPTIONS.map((option) => (
+                <option key={option.iso} value={option.iso}>
+                  {`${option.name} +${option.dial}`}
+                </option>
+              ))}
+            </select>
+            <input
+              ref={field}
+              className="sm-ledvery-card__field"
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel-national"
+              placeholder="Phone number"
+              aria-label="Phone number"
+              maxLength={32}
+              value={extraPhone}
+              onChange={(event) => setExtraPhone(event.target.value)}
+              {...fieldProps}
+            />
+          </div>
+          {errorLine}
+          <button type="submit" className="sm-ledvery-card__primary" disabled={busy} aria-busy={busy || undefined}>
+            {busy ? spinner : null}
+            Save and continue
+          </button>
+          <div className="sm-ledvery-card__links" style={{ justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="sm-ledvery-card__link"
+              disabled={busy}
+              onClick={() => {
+                setBusy(true)
+                window.location.assign(afterNext)
+              }}
+            >
+              Skip for now
+            </button>
+          </div>
+        </form>
+      </>
+    )
+  } else {
+    content = (
+      <>
+        <div className="sm-ledvery-card__list">
+          {contactInCard ? (
+            <button
+              type="button"
+              className="sm-ledvery-card__button"
+              disabled={disabled}
+              aria-disabled={disabled || (pending !== null && pending !== 'contact') || undefined}
+              aria-busy={pending === 'contact' || undefined}
+              data-method="contact"
+              onClick={() => void openContact()}
+            >
+              {pending === 'contact' ? spinner : <PersonIcon color={colors.text} />}
+              <span className="sm-ledvery-card__label">{contactLabel}</span>
+            </button>
+          ) : null}
+          {linked.map((method) => {
+            const working = pending === method
+            const off = disabled || (pending !== null && !working)
+            return (
+              <a
+                key={method}
+                className="sm-ledvery-card__button"
+                href={disabled ? undefined : hrefFor(method, here)}
+                role={disabled ? 'link' : undefined}
+                aria-disabled={off || undefined}
+                aria-busy={working || undefined}
+                data-method={method}
+                onClick={(event) => void choose(event, method)}
+              >
+                {working ? spinner : <MethodMark method={method} text={colors.text} apple={colors.apple} />}
+                <span className="sm-ledvery-card__label">Continue with {LABELS[method]}</span>
+              </a>
+            )
+          })}
+        </div>
+        {note !== null && note !== false && note !== '' ? <p className="sm-ledvery-card__note">{note}</p> : null}
+      </>
+    )
+  }
 
   return (
     <div className={className ? `sm-ledvery-card ${className}` : 'sm-ledvery-card'} style={variables}>
@@ -316,32 +965,7 @@ export function LedverySignInCard({
           <span className="sm-ledvery-card__secured">Secured by</span>
           <LedveryLockup />
         </div>
-        <div className="sm-ledvery-card__list">
-          {shown.map((method) => {
-            const busy = pending === method
-            const off = disabled || (pending !== null && !busy)
-            return (
-              <a
-                key={method}
-                className="sm-ledvery-card__button"
-                href={disabled ? undefined : hrefFor(method, here)}
-                role={disabled ? 'link' : undefined}
-                aria-disabled={off || undefined}
-                aria-busy={busy || undefined}
-                data-method={method}
-                onClick={(event) => void choose(event, method)}
-              >
-                {busy ? (
-                  <span className="sm-ledvery-card__spinner" aria-hidden="true" />
-                ) : (
-                  <MethodMark method={method} text={colors.text} apple={colors.apple} />
-                )}
-                <span className="sm-ledvery-card__label">Continue with {LABELS[method]}</span>
-              </a>
-            )
-          })}
-        </div>
-        {note !== null && note !== false && note !== '' ? <p className="sm-ledvery-card__note">{note}</p> : null}
+        {content}
       </div>
     </div>
   )

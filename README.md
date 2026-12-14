@@ -96,7 +96,9 @@ import { LedverySignInCard, type LedverySignInMethod } from '@scalemule/nextjs'
 export default function SignInButtons({ methods }: { methods: LedverySignInMethod[] }) {
   return (
     <LedverySignInCard
-      methods={methods}            // shown as Google, Apple, Facebook, email
+      methods={methods}            // shown as email, Facebook, Google, Apple
+      inCard={inCard}              // from getLedveryNativeSignIn(): phone and email inside the card
+      appName="Example"            // for the line under the buttons
       next="/dashboard"            // default: the current page
       theme="light"                // or "dark"
       surface="#FFFFFF"            // the colour behind the card
@@ -110,7 +112,11 @@ export default function SignInButtons({ methods }: { methods: LedverySignInMetho
   or pass `startHref(method)`). When the person picks one, the card runs `onSelect` (return `false` or throw to stay),
   adds the visitor id so a new account is credited to the visit, and sends the browser on.
 - `disabled` turns every button off. `footnote` replaces the line under the buttons (`null` for none); by default it
-  says that Google (and Apple, when shown) will ask the person to continue to Ledvery.
+  says the application uses Ledvery to keep sign-in secure, and which of Facebook, Google and Apple will ask the
+  person to continue to Ledvery.
+- With `inCard` on (ScaleMule staff switch it per application), the first button is "Use phone or email": a
+  six-digit code by email, or by text to the countries the application texts, signs the person in without leaving
+  the site. See `docs/LEDVERY.md`.
 - The card styles itself and needs none of your CSS; it takes the page's font. Render it from a client component.
 - `getLedverySignInMethods({ clientId, issuer? })` reads Ledvery's public
   `GET /clients/<clientId>/sign-in-methods` (`issuer` default `SCALEMULE_LEDVERY_ISSUER`, else `https://api.ledvery.com`).

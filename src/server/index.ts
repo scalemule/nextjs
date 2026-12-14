@@ -67,6 +67,8 @@ export type {
 } from './ledvery-sign-in'
 export { getLedverySignInMethods, LEDVERY_FALLBACK_SIGN_IN_METHODS } from './ledvery-sign-in-methods'
 export type { LedverySignInMethodsOptions } from './ledvery-sign-in-methods'
+export { getLedveryNativeSignIn, LEDVERY_NATIVE_SIGN_IN_OFF } from './ledvery-native-sign-in'
+export type { LedveryNativeSignIn, LedveryNativeSignInOptions } from './ledvery-native-sign-in'
 export type { LedverySignInMethod } from '../ledvery-methods'
 export type { LedveryRoutesConfig, LedverySessionData } from './ledvery'
 export {
