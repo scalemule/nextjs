@@ -598,7 +598,7 @@ describe('Existing app passwords', () => {
   })
 })
 
-it('promotes only the known successful method during recovery, including in-card email', () => {
+it('uses recovery hints for ordering only, including in-card email', () => {
   onPage('/account?fbclid=campaign')
   const options = {
     methods: ['facebook', 'google', 'email'] as const,
@@ -607,13 +607,27 @@ it('promotes only the known successful method during recovery, including in-card
   const { rerender } = render(<LedverySignInCard {...options} recoveryMethod="google" />)
   const buttons = () => Array.from(card().querySelectorAll('[data-method]'), node => node.getAttribute('data-method'))
   expect(buttons()).toEqual(['google', 'contact', 'facebook'])
-  expect(screen.getByText('Last used').closest('a')?.dataset.method).toBe('google')
+  expect(screen.queryByText('Last used')).toBeNull()
   rerender(<LedverySignInCard {...options} recoveryMethod="email" />)
   expect(buttons()).toEqual(['contact', 'facebook', 'google'])
-  expect(screen.getByText('Last used').closest('button')?.dataset.method).toBe('contact')
+  expect(screen.queryByText('Last used')).toBeNull()
   rerender(<LedverySignInCard {...options} recoveryMethod="apple" />)
   expect(buttons()).toEqual(['facebook', 'contact', 'google'])
   expect(screen.queryByText('Last used')).toBeNull()
   expect(document.cookie).not.toContain('__Host-sm-ledvery-last=')
   localStorage.clear?.()
+})
+
+it('keeps the browser’s last success distinct from the account hint on recovery', () => {
+  const cookies = vi.spyOn(document, 'cookie', 'get').mockReturnValue('__Host-sm-ledvery-last=google')
+  try {
+    onPage('/membership?proof=1')
+    render(<LedverySignInCard methods={['facebook', 'google', 'apple']} recoveryMethod="apple" />)
+    expect(card().querySelector('[data-method]')?.getAttribute('data-method')).toBe('apple')
+    expect(screen.getByText('Last used').closest('a')?.dataset.method).toBe('google')
+    expect(screen.getByText('Continue with Facebook')).toBeTruthy()
+  } finally {
+    cookies.mockRestore()
+    localStorage.clear?.()
+  }
 })

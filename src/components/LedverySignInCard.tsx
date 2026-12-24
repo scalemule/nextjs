@@ -84,9 +84,9 @@ export interface LedverySignInCardProps {
   /** Use fixed ordering without reading or writing presentation preferences. */
   adaptive?: boolean
   /**
-   * Successful method from Auth for this account's current recovery challenge.
-   * Takes priority over campaigns and browser preferences for this card only.
-   * Never use the attempted provider or a query parameter as evidence of success.
+   * Optional ordering hint from Auth for the current recovery challenge.
+   * This can move a method to the front, but only a successful sign-in
+   * remembered by this browser gets the Last used badge.
    */
   recoveryMethod?: LedverySignInMethod
   /** Opt in only after the server confirms WebAuthn for the current origin. */
@@ -577,7 +577,7 @@ export function LedverySignInCard({
   const linked = shown.filter((method) => method !== 'email' || !emailInCard)
   const buttons: (LedverySignInMethod | 'contact' | 'passkey')[] = contactInCard ? ['contact', ...linked] : linked
   const recovery = recoveryMethod && shown.includes(recoveryMethod) ? recoveryMethod : undefined
-  const last = recovery ?? presentation.last
+  const last = presentation.last
   if (onPasskey) buttons.push('passkey')
   const first = recovery === 'email' && emailInCard ? 'contact' : recovery ?? presentation.first ?? (last === 'passkey' ? last : undefined)
   if (first && buttons.includes(first)) buttons.unshift(...buttons.splice(buttons.indexOf(first), 1))
