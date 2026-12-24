@@ -308,6 +308,35 @@ describe('LedverySignInCard, sign-in inside the card', () => {
     await settle()
   }
 
+  it('offers the same chooser on a protected send refusal without retrying, navigating or losing the address', async () => {
+    fetcher.mockImplementationOnce(() => answer({ success: false, error: { code: 'TRUST_SCORE_TOO_LOW', message: 'suspicious activity' } }, 403))
+    await open()
+    const input = () => screen.getByRole('textbox', { name: 'Email address' }) as HTMLInputElement
+    fireEvent.change(input(), { target: { value: 'reader@example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }))
+    await settle()
+    expect(screen.getByRole('alert').textContent).toContain('Choose another sign-in method')
+    expect(links().map(link => link.textContent)).toEqual(['Continue with Google', 'Continue with Apple'])
+    expect(card().querySelector('.sm-ledvery-card__last')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Use phone or email' }))
+    await settle()
+    expect(input().value).toBe('reader@example.com')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('does not promise a different provider on a contact-only card', async () => {
+    fetcher.mockImplementationOnce(() => answer({ success: false, error: { code: 'TRUST_SCORE_TOO_LOW' } }, 403))
+    await open({ methods: ['email'] })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Email address' }), { target: { value: 'reader@example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }))
+    await settle()
+    expect(screen.getByRole('alert').textContent).toBe('For your security, we couldn’t send a code. Please try again later.')
+    expect(screen.getByRole('textbox', { name: 'Email address' })).toBeTruthy()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
   it('puts "Use phone or email" first and keeps email out of the links', () => {
     render(<LedverySignInCard methods={['google', 'apple', 'email']} inCard={both} appName="YouSnaps" />)
     const buttons = within(card()).getAllByRole('button')
