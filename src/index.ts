@@ -96,7 +96,7 @@ export { FeedbackWidget } from './components/FeedbackWidget'
 export type { FeedbackWidgetProps } from './components/FeedbackWidget'
 export { VoteButton } from './components/VoteButton'
 export type { VoteButtonProps, VoteButtonClassNames } from './components/VoteButton'
-export { LedverySignInCard } from './components/LedverySignInCard'
+export { LedverySignInCard, LedveryArrival } from './components/LedverySignInCard'
 export type { LedveryInCardSignIn, LedverySignInCardProps } from './components/LedverySignInCard'
 export { LEDVERY_SIGN_IN_METHODS } from './ledvery-methods'
 export type { LedverySignInMethod } from './ledvery-methods'
@@ -272,3 +272,5 @@ export type {
 } from './validation'
 
 export type { SecurityChallenge, SecurityChallengePrompt } from './security-challenge'
+
+export { captureLedveryArrival, forgetLedveryPreferences, ledveryArrival } from './ledvery-preferences'

@@ -487,3 +487,21 @@ describe('LedverySignInCard, sign-in inside the card', () => {
     expect(container.querySelector('style')?.textContent).toContain('width:91px;height:36px')
   })
 })
+
+it('orders the contact button and links together, and keeps last success distinct from attribution', () => {
+  const cookies = vi.spyOn(document, 'cookie', 'get').mockReturnValue('__Host-sm-ledvery-last=email')
+  try {
+    onPage('/account?gclid=not-retained')
+    const { rerender } = render(<LedverySignInCard methods={['apple', 'email', 'google', 'facebook']}
+      inCard={{ email: true, phone: true, phoneCountryCodes: ['1'] }} />)
+    const order = () => Array.from(card().querySelectorAll('[data-method]'), node => node.getAttribute('data-method'))
+    expect(order()).toEqual(['google', 'contact', 'facebook', 'apple'])
+    expect(screen.getByText('Last used').closest('button')?.dataset.method).toBe('contact')
+    rerender(<LedverySignInCard methods={['apple', 'facebook']} />)
+    expect(order()).toEqual(['facebook', 'apple'])
+    expect(screen.queryByText('Last used')).toBeNull()
+  } finally {
+    cookies.mockRestore()
+    localStorage.clear?.()
+  }
+})
