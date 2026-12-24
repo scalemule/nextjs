@@ -662,6 +662,18 @@ export function LedverySignInCard({
     setBusy(false)
     const attempt = typeof answer.data.attempt_id === 'string' ? answer.data.attempt_id : ''
     if (!answer.ok || !attempt) {
+      // A gateway refusal is not an invalid address. Stop the attempt. Offer
+      // the existing choices without retrying, claiming success or loosening
+      // any checks. Preserve the contact field if the reader comes back.
+      if (!answer.ok && answer.status === 403 && answer.code === 'TRUST_SCORE_TOO_LOW') {
+        const alternatives = linked.length > 0 || Boolean(onPasskey || password)
+        setError(alternatives
+          ? 'For your security, we couldn’t send a code. Choose another sign-in method or try again later.'
+          : 'For your security, we couldn’t send a code. Please try again later.')
+        if (alternatives && step === 'contact') setStep('start')
+        else field.current?.focus()
+        return
+      }
       setError(sentenceFor(answer.ok ? { ...answer, ok: false, code: 'UNAVAILABLE' } : answer, channel))
       field.current?.focus()
       return
@@ -1079,6 +1091,7 @@ export function LedverySignInCard({
   } else {
     content = (
       <>
+        {errorLine}
         <div className="sm-ledvery-card__list">
           {buttons.map((method) => {
             if (method === 'passkey') return (
