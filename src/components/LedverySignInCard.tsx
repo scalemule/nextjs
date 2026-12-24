@@ -159,7 +159,7 @@ const THEMES = {
 } as const
 
 const CSS = `
-.sm-ledvery-card{box-sizing:border-box;width:100%;min-width:0;padding-top:18px}
+.sm-ledvery-card{container:sm-ledvery / inline-size;box-sizing:border-box;width:100%;min-width:0;padding-top:18px}
 .sm-ledvery-card *,.sm-ledvery-card *::before,.sm-ledvery-card *::after{box-sizing:border-box}
 .sm-ledvery-card__tray{position:relative;margin:0;border:1px solid var(--sm-lc-border);border-radius:22px;background:var(--sm-lc-tray);padding:30px 16px 16px;box-shadow:inset 0 0 0 4px var(--sm-lc-ring)}
 .sm-ledvery-card__notch{position:absolute;top:-18px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:7px;margin:0;padding:0 13px;background:linear-gradient(to bottom,var(--sm-lc-surface) 0 18px,var(--sm-lc-tray) 18px 100%);white-space:nowrap}
@@ -167,7 +167,7 @@ const CSS = `
 .sm-ledvery-card__secured{font-size:13px;font-weight:500;line-height:normal;color:var(--sm-lc-muted)}
 .sm-ledvery-card__lockup{display:block;flex:none;width:91px;height:36px;margin-left:-5px;color:var(--sm-lc-lockup)}
 .sm-ledvery-card__list{display:flex;flex-direction:column;gap:10px;margin:0;padding:0}
-.sm-ledvery-card__button{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:48px;margin:0;padding:0 14px;border:1px solid var(--sm-lc-btn-border);border-radius:12px;background:var(--sm-lc-btn-bg);font-family:inherit;font-size:15px;font-weight:600;line-height:normal;letter-spacing:normal;color:var(--sm-lc-text);text-decoration:none;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background-color .15s ease,border-color .15s ease}
+.sm-ledvery-card__button{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:48px;height:auto;margin:0;padding:7px 12px;border:1px solid var(--sm-lc-btn-border);border-radius:12px;background:var(--sm-lc-btn-bg);font-family:inherit;font-size:15px;font-weight:600;line-height:normal;letter-spacing:normal;color:var(--sm-lc-text);text-decoration:none;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background-color .15s ease,border-color .15s ease}
 .sm-ledvery-card__button:hover{color:var(--sm-lc-text);text-decoration:none}
 .sm-ledvery-card__button:not([aria-disabled="true"]):not(:disabled):hover{background:var(--sm-lc-btn-hover);border-color:var(--sm-lc-border)}
 .sm-ledvery-card__button:focus{outline:none}
@@ -177,8 +177,13 @@ const CSS = `
 .sm-ledvery-card__mark{display:block;flex:none}
 .sm-ledvery-card__last{display:block;flex:none;font-size:11px;font-weight:600;color:var(--sm-lc-link);padding:2px 7px;border-radius:20px;background:var(--sm-lc-segment);line-height:16px}
 .sm-ledvery-card__button:has(.sm-ledvery-card__last){height:auto;min-height:48px;flex-wrap:wrap;row-gap:2px;padding:6px 8px}
-.sm-ledvery-card__button:has(.sm-ledvery-card__last) .sm-ledvery-card__label{white-space:normal}
-.sm-ledvery-card__label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sm-ledvery-card__label{min-width:0;white-space:normal;overflow-wrap:anywhere;text-align:center;text-wrap:balance}
+@container sm-ledvery (max-width:275px){
+  .sm-ledvery-card__tray{padding-inline:10px}
+  .sm-ledvery-card__button{gap:6px;padding-inline:6px;font-size:14px}
+  .sm-ledvery-card__notch{gap:4px;padding-inline:6px}
+  .sm-ledvery-card__lockup{width:78px}
+}
 .sm-ledvery-card__spinner{display:block;flex:none;width:18px;height:18px;border:2px solid var(--sm-lc-btn-border);border-top-color:var(--sm-lc-text);border-radius:50%;animation:sm-ledvery-card-spin .8s linear infinite}
 .sm-ledvery-card__note{margin:14px 4px 0;padding:0;font-size:12px;font-weight:400;line-height:1.5;text-align:center;color:var(--sm-lc-muted)}
 .sm-ledvery-card__head{display:flex;align-items:center;gap:4px;margin:-6px 0 12px -10px}
@@ -197,7 +202,7 @@ const CSS = `
 .sm-ledvery-card__field[aria-invalid="true"]{border-color:var(--sm-lc-error)}
 select.sm-ledvery-card__field{flex:none;width:auto;max-width:46%;padding:0 10px}
 .sm-ledvery-card__code{text-align:center;font-size:24px;font-weight:600;letter-spacing:.35em;font-variant-numeric:tabular-nums}
-.sm-ledvery-card__primary{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:48px;margin:0;padding:0 14px;border:0;border-radius:12px;background:var(--sm-lc-primary);font-family:inherit;font-size:15px;font-weight:600;color:var(--sm-lc-on-primary);cursor:pointer}
+.sm-ledvery-card__primary{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:48px;height:auto;margin:0;padding:7px 12px;border:0;border-radius:12px;background:var(--sm-lc-primary);font-family:inherit;font-size:15px;font-weight:600;color:var(--sm-lc-on-primary);cursor:pointer}
 .sm-ledvery-card__primary:disabled{cursor:progress;opacity:.7}
 .sm-ledvery-card__primary .sm-ledvery-card__spinner{border-color:rgba(127,127,127,.45);border-top-color:var(--sm-lc-on-primary)}
 .sm-ledvery-card__link{display:inline;margin:0;padding:0;border:0;background:none;font-family:inherit;font-size:13px;font-weight:600;color:var(--sm-lc-link);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
