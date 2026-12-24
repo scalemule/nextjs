@@ -562,15 +562,18 @@ export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { 
     }
   }
 
-  /** Keeps a phone number with the signed-in person's account, unconfirmed. */
-  async function phoneNumber(request: Request): Promise<Response> {
+  /** Only the selected profile field is forwarded for the signed-in session. */
+  async function updateProfile(request: Request, action: 'profile-name' | 'phone-number'): Promise<Response> {
     const refuse = (code: string, status: number) => json({ success: false, error: { code } }, status)
     if (!fromOwnPage(request)) return refuse('FORBIDDEN', 403)
     const session = readCookie(request, SESSION_COOKIE_NAME)
     if (!session) return refuse('UNAUTHORIZED', 401)
     const input = (await request.json().catch(() => null)) as Record<string, unknown> | null
     const phone = typeof input?.phone === 'string' && input.phone.length <= 40 ? input.phone.trim() : undefined
-    if (phone === undefined) return refuse('PHONE_NUMBER_INVALID', 400)
+    const fullName = typeof input?.full_name === 'string' ? input.full_name.trim() : ''
+    if (action === 'profile-name') {
+      if (!fullName || fullName.length > 100) return refuse('NAME_INVALID', 400)
+    } else if (phone === undefined) return refuse('PHONE_NUMBER_INVALID', 400)
     try {
       const response = await fetch(`${gateway()}/v1/auth/profile`, {
         method: 'PATCH',
@@ -583,10 +586,11 @@ export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { 
           authorization: 'Bearer ' + session,
           'content-type': 'application/json',
         },
-        body: JSON.stringify({ phone }),
+        body: JSON.stringify(action === 'profile-name' ? { full_name: fullName } : { phone }),
       })
       const result = (await response.json().catch(() => ({}))) as AuthAnswer & { data?: { phone?: unknown } }
       if (!response.ok || result.success === false) return refusal(result, response.status, 'UNAVAILABLE')
+      if (action === 'profile-name') return json({ success: true, data: {} }, 200)
       return json({ success: true, data: { phone: typeof result.data?.phone === 'string' ? result.data.phone : null } }, 200)
     } catch {
       return refuse('UNAVAILABLE', 503)
@@ -596,7 +600,7 @@ export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { 
   const POST: RouteHandler = async (request, context) => {
     const { action } = await context.params
     if (action && Object.prototype.hasOwnProperty.call(NATIVE, action)) return native(request, action)
-    if (action === 'phone-number') return phoneNumber(request)
+    if (action === 'phone-number' || action === 'profile-name') return updateProfile(request, action)
     if (action !== 'link') return new Response(null, { status: 404 })
     const refuse = (code: string, status: number) => json({ success: false, error: { code } }, status)
     if (!fromOwnPage(request)) {

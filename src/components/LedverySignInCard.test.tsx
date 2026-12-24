@@ -400,6 +400,27 @@ describe('LedverySignInCard, sign-in inside the card', () => {
     expect((screen.getByRole('textbox', { name: 'Email address' }) as HTMLInputElement).value).toBe('ana@example.com')
   })
 
+  it('asks for a name only after a new verified account and resumes the intended destination', async () => {
+    fetcher
+      .mockImplementationOnce(() => sent('email', 'new@example.com'))
+      .mockImplementationOnce(() => answer({ success: true, data: { next: '/auth/done', is_new_user: true } }))
+      .mockImplementationOnce(() => answer({ success: true, data: {} }))
+    render(<LedverySignInCard methods={['email']} inCard={{ ...both, phone: false }} offerName />)
+    fireEvent.click(screen.getByText('Use email'))
+    await settle()
+    fireEvent.change(screen.getByRole('textbox', { name: 'Email address' }), { target: { value: 'new@example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }))
+    await settle()
+    fireEvent.change(screen.getByRole('textbox', { name: '6-digit code' }), { target: { value: '246810' } })
+    await settle()
+    expect(assign).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByRole('textbox', { name: 'Your name' }), { target: { value: 'Ana' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }))
+    await settle()
+    expect(call(2).url).toBe('/api/auth/ledvery/profile-name')
+    expect(assign).toHaveBeenCalledWith('/auth/done')
+  })
+
   it('offers a new email account a phone number it keeps unconfirmed, or a skip', async () => {
     fetcher
       .mockImplementationOnce(() => sent('email', 'new@example.com'))
@@ -504,4 +525,36 @@ it('orders the contact button and links together, and keeps last success distinc
     cookies.mockRestore()
     localStorage.clear?.()
   }
+})
+
+describe('Existing app passwords', () => {
+  function Example() {
+    const [email, setEmail] = React.useState('')
+    return <LedverySignInCard methods={['email', 'facebook']} appName="Example"
+      inCard={{ email: true, phone: false, phoneCountryCodes: [] }}
+      password={{ email, onEmailChange: setEmail, form: <input aria-label="Account" type="email" value={email} onChange={e => setEmail(e.target.value)} /> }} />
+  }
+
+  it('only mounts one entry form at a time and carries the email in both directions', async () => {
+    render(<Example />)
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByText('Use email'))
+    await settle()
+    fireEvent.change(screen.getByRole('textbox'), {target: { value: 'one@example.com' }})
+    fireEvent.click(screen.getByText('Use a password instead'))
+    expect((screen.getByRole('textbox', {name: 'Account'}) as HTMLInputElement).value).toBe('one@example.com')
+    fireEvent.change(screen.getByRole('textbox'), {target: {value: 'two@example.com'}})
+    fireEvent.click(screen.getByText('Email me a code instead'))
+    expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('two@example.com')
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('lets returning users open app sign-in directly and go back to the picker', () => {
+    render(<Example />)
+    fireEvent.click(screen.getByText(/Sign in with your Example password/))
+    expect(screen.getByRole('textbox')).toBe(document.activeElement)
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.getByText('Use email')).toBeTruthy()
+  })
 })

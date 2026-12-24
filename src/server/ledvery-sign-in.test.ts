@@ -822,6 +822,24 @@ describe('sign-in inside the card', () => {
     expect((await response.json()).error.code).toBe('UNAVAILABLE')
   })
 
+  it('saves only a trimmed name in the authenticated profile from the same site', async () => {
+    const { POST } = createLedverySignInRoutes(config())
+    const payload = { full_name: '  Ана 李 🌱  ', phone: 'ignored' }
+    const cookies = { sm_session: TOKEN }
+    const save = (request: Request) => POST(request, params('profile-name'))
+    expect((await save(post('profile-name', payload))).status).toBe(401)
+    expect((await save(post('profile-name', payload, { cookies, headers: { origin: 'https://evil.example' } }))).status).toBe(403)
+    expect((await save(post('profile-name', { full_name: ' ' }, { cookies }))).status).toBe(400)
+    fetcher.mockResolvedValueOnce(Response.json({ success: true, data: { id: USER } }))
+    expect((await save(post('profile-name', payload, { cookies }))).status).toBe(200)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    const [url, init] = fetcher.mock.calls[0]
+    expect(new URL(url).pathname).toBe('/v1/auth/profile')
+    expect(init.method).toBe('PATCH')
+    expect(init.headers.authorization).toBe('Bearer ' + TOKEN)
+    expect(JSON.parse(init.body)).toEqual({ full_name: 'Ана 李 🌱' })
+  })
+
   it('keeps a phone number with the signed-in account through Auth, with the session', async () => {
     fetcher.mockResolvedValueOnce(Response.json({ success: true, data: { id: USER, phone: '+919876543210', phone_verified: false } }))
     const { POST } = createLedverySignInRoutes(config())
