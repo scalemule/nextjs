@@ -85,6 +85,10 @@ export interface LedverySignInRoutesConfig {
   basePath?: string
   /** The sign-in page: failures and the connect step return here. Default `/sign-in`. */
   signInPath?: string
+  /** Exact same-origin path already registered for this client. */
+  callbackPath?: string
+  /** Optional page for confirmed account-link challenges. Defaults to signInPath. */
+  linkPath?: string
   /** Where a person lands when `next` is missing or unsafe. Default `/`. */
   defaultReturn?: string
   /** The application's own rule for `next`. Default: same-origin paths only. */
@@ -181,7 +185,13 @@ export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { 
   const signInPath = config.signInPath ?? '/sign-in'
   const defaultReturn = config.defaultReturn ?? '/'
   const issuer = new URL(config.issuer ?? process.env.SCALEMULE_LEDVERY_ISSUER ?? 'https://api.ledvery.com').origin
-  const callback = origin + basePath + '/callback'
+  const callbackPath = config.callbackPath ?? basePath + '/callback'
+  const linkPath = config.linkPath ?? signInPath
+  for (const path of [callbackPath, ...(config.linkPath === undefined ? [] : [linkPath])]) {
+    if (!/^\/(?!\/)[a-zA-Z0-9._~/-]+$/.test(path) || new URL(path, origin).pathname !== path)
+      throw new Error('Ledvery requires a same-origin path')
+  }
+  const callback = origin + callbackPath
   const providers = config.providers ?? (config.discoverMethods
     ? { ...DEFAULT_PROVIDERS, facebook: 'facebook' as const } : DEFAULT_PROVIDERS)
   for (const [name, upstream] of Object.entries(providers)) {
@@ -439,7 +449,7 @@ export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { 
           if (visitor && VISITOR_ID.test(visitor)) headers.append('Set-Cookie', flowCookie(VISITOR, visitor))
           return redirect(again, headers)
         }
-        const target = new URL(signInPath, origin)
+        const target = new URL(linkPath, origin)
         target.search = new URLSearchParams({ link: '1' }).toString()
         const headers = clearFlow(new Headers())
         headers.append('Set-Cookie', flowCookie(LINK, challenge))
@@ -529,7 +539,7 @@ export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { 
       const challenge = result.data?.challenge_id
       if (response.status === 409 && result.error?.code === 'LINK_REQUIRED' && challenge && UUID.test(challenge)) {
         // The address already has an account here: the connect step, as after Ledvery.
-        const target = new URL(signInPath, origin)
+        const target = new URL(linkPath, origin)
         target.search = new URLSearchParams({ link: '1' }).toString()
         const headers = clearFlow(new Headers())
         headers.append('Set-Cookie', flowCookie(LINK, challenge))

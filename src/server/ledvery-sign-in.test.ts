@@ -70,6 +70,20 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('start', () => {
+  it('supports a registered callback outside the route folder on the same site', async () => {
+    const callbackPath = '/auth/callback/ledvery'
+    const redirect_uri = ORIGIN + callbackPath
+    fetcher.mockResolvedValueOnce(authorizeAnswer({ redirect_uri }))
+    const { GET } = createLedverySignInRoutes(config({ callbackPath }))
+    const response = await GET(request('start', { query: { provider: 'google' } }), params('start'))
+    expect(location(response).searchParams.get('redirect_uri')).toBe(redirect_uri)
+    expect(new URL(fetcher.mock.calls[0][0]).searchParams.get('redirect_uri')).toBe(redirect_uri)
+  })
+  it.each(['//other.example', 'https://other.example', '/a/../b', '/a?b', '/a#b'])('rejects unsafe paths %s', path => {
+    expect(() => createLedverySignInRoutes(config({ callbackPath: path }))).toThrow()
+    expect(() => createLedverySignInRoutes(config({ linkPath: path }))).toThrow()
+  })
+
   it('asks Auth for the authorization address and sends the person to Ledvery', async () => {
     fetcher.mockResolvedValueOnce(authorizeAnswer())
     const { GET } = createLedverySignInRoutes(config())
