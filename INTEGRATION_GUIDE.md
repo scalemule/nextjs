@@ -1092,3 +1092,15 @@ export default async function ProtectedLayout({
 ## Support
 
 For issues with this SDK, contact the ScaleMule team or open an issue at https://github.com/scalemule/nextjs/issues.
+
+### Preserving the suggested sign-in method on a canonical redirect
+
+In a Next.js proxy, use the React-free entry point. Build the target from a trusted origin and copy only the normalized hint. Omit ambiguous signals. This is presentation only and never selects an authentication method for the visitor.
+
+```ts
+import { ledveryArrival } from '@scalemule/nextjs/ledvery-arrival'
+
+const destination = new URL('/', canonicalOrigin)
+const method = ledveryArrival(request.nextUrl.search, request.headers.get('referer') ?? '')
+if (method) destination.searchParams.set('utm_source', method)
+```

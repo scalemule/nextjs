@@ -1,6 +1,6 @@
 {
   "name": "@scalemule/nextjs",
-  "version": "0.1.90",
+  "version": "0.1.91",
   "description": "ScaleMule SDK for Next.js applications - authentication, storage, and user management",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
@@ -30,6 +30,11 @@
       "types": "./dist/server/webhook-handler.d.ts",
       "import": "./dist/server/webhook-handler.mjs",
       "require": "./dist/server/webhook-handler.js"
+    },
+    "./ledvery-arrival": {
+      "types": "./dist/ledvery-arrival.d.ts",
+      "import": "./dist/ledvery-arrival.mjs",
+      "require": "./dist/ledvery-arrival.js"
     },
     "./server/ledvery": {
       "types": "./dist/server/ledvery.d.ts",
