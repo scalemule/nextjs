@@ -45,9 +45,12 @@ export function LedveryAppCard({ basePath = '/api/auth/ledvery', contactOnly, ..
   }, [attempt, basePath, contactOnly])
 
   if (choices === null) return (
-    <div role="status">Sign-in options are unavailable.{' '}
+    <>
+    <div role="status">Some sign-in options are unavailable.{' '}
       <button type="button" onClick={() => { setChoices(undefined); retry(n => n + 1) }}>Try again</button>
     </div>
+    {props.password && <LedverySignInCard {...props} methods={[]} />}
+    </>
   )
   if (!choices || choices.path !== basePath) return <div role="status" aria-busy="true">Loading sign-in options…</div>
   return <LedverySignInCard {...props} basePath={basePath} methods={choices.methods} inCard={choices.inCard} />

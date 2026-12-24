@@ -40,6 +40,7 @@ import React, {
   type MouseEvent,
   type ReactNode,
 } from 'react'
+import { SignalForm, SignalInput } from '@scalemule/signals/react'
 import { getProxyAnonymousId } from '../hooks/useAuth'
 import { orderLedverySignInMethods, type LedverySignInMethod } from '../ledvery-methods'
 import { captureLedveryArrival, ledveryPresentation, type LedveryPresentation } from '../ledvery-preferences'
@@ -72,6 +73,14 @@ export interface LedverySignInCardProps {
    * the email button opens Ledvery's page.
    */
   inCard?: LedveryInCardSignIn
+  /** Existing app credentials. Only the app handles the password. Share the email value when changing methods. */
+  password?: {
+    form: ReactNode
+    email: string
+    onEmailChange: (email: string) => void
+    onOpen?: () => void
+    registering?: boolean
+  }
   /** Use fixed ordering without reading or writing presentation preferences. */
   adaptive?: boolean
   /** The application's name, for the line under the buttons. */
@@ -80,6 +89,8 @@ export interface LedverySignInCardProps {
   defaultContact?: 'phone' | 'email'
   /** After a new account is made with an email address, offer to add a phone number (kept unconfirmed). Default `true`. */
   offerPhoneNumber?: boolean
+  /** Ask for a display name after the first code sign-in, in place of the optional phone prompt. */
+  offerName?: boolean
   /** Default `light`. */
   theme?: 'light' | 'dark'
   /** The colour behind the card. Ledvery's name sits on the card's top edge over this colour. Default white (light) or `#14161B` (dark). */
@@ -209,6 +220,10 @@ select.sm-ledvery-card__field{flex:none;width:auto;max-width:46%;padding:0 10px}
 .sm-ledvery-card__link:disabled{color:var(--sm-lc-muted);text-decoration:none;cursor:default}
 .sm-ledvery-card__hint{margin:2px 2px 0;font-size:12px;line-height:1.5;color:var(--sm-lc-muted)}
 .sm-ledvery-card__error{margin:0 2px;font-size:13px;line-height:1.45;color:var(--sm-lc-error)}
+.sm-ledvery-card__password{display:flex;align-items:center;gap:8px;margin:14px 0 0;width:100%;min-height:44px;padding:10px 12px;background:var(--sm-lc-tray);border:1px solid var(--sm-lc-btn-border);border-radius:12px;font:inherit;font-weight:500;font-size:13px;line-height:1.45;text-align:left;color:var(--sm-lc-text);cursor:pointer}
+.sm-ledvery-card__password:hover{background:var(--sm-lc-btn-hover)}
+.sm-ledvery-card__password:focus-visible{outline:2px solid var(--sm-lc-primary);outline-offset:2px}
+.sm-ledvery-card__alternate{text-align:center;margin:12px 0 0;line-height:1.4}
 .sm-ledvery-card__links{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin:4px 2px 0}
 @keyframes sm-ledvery-card-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.sm-ledvery-card__spinner{animation-duration:2.4s}}
@@ -427,7 +442,7 @@ function MethodMark({ method, text, apple }: { method: LedverySignInMethod; text
   }
 }
 
-type Step = 'start' | 'contact' | 'code' | 'phone-number'
+type Step = 'name' | 'password' | 'start' | 'contact' | 'code' | 'phone-number'
 type Via = 'email' | 'phone'
 
 /** A code that was sent: where, for which ask, and when another may be asked for. */
@@ -449,10 +464,12 @@ export function LedveryArrival() {
 export function LedverySignInCard({
   methods,
   inCard,
+  password,
   appName,
   defaultContact,
   adaptive = true,
   offerPhoneNumber = true,
+  offerName = false,
   theme = 'light',
   surface,
   next,
@@ -478,7 +495,20 @@ export function LedverySignInCard({
 
   const [step, setStep] = useState<Step>('start')
   const [via, setVia] = useState<Via>('email')
-  const [email, setEmail] = useState('')
+  const [name, setName] = useState('')
+  const [typedEmail, setTypedEmail] = useState('')
+  const email = password?.email ?? typedEmail
+  const setEmail = password?.onEmailChange ?? setTypedEmail
+  const passwordPanel = useRef<HTMLDivElement>(null)
+  const passwordEntry = useRef<HTMLButtonElement>(null)
+  const fromContact = useRef(false)
+  function openPassword(fromEmail: boolean) {
+    if (!password || disabled || going.current || busy) return
+    password.onOpen?.()
+    fromContact.current = fromEmail
+    setError(null)
+    setStep('password')
+  }
   const [country, setCountry] = useState('US')
   const [phone, setPhone] = useState('')
   const [sent, setSent] = useState<Sent | null>(null)
@@ -509,6 +539,10 @@ export function LedverySignInCard({
   }, [])
 
   useEffect(() => {
+    if (step === 'password') {
+      passwordPanel.current?.querySelector<HTMLInputElement>('input[type=email]')?.focus()
+      return
+    }
     if (step === 'start') return
     field.current?.focus()
   }, [step, via])
@@ -520,7 +554,7 @@ export function LedverySignInCard({
   }, [step])
 
   const shown = orderLedverySignInMethods(methods)
-  if (!shown.length) return null
+  if (!shown.length && !password) return null
 
   // Inside the card only with the shared account Ledvery keeps (`email`).
   const emailInCard = Boolean(inCard?.email) && shown.includes('email')
@@ -661,6 +695,13 @@ export function LedverySignInCard({
     if (answer.ok) {
       const next = answer.data.next
       const target = typeof next === 'string' && next.startsWith('/') && !next.startsWith('//') ? next : '/'
+      if (answer.data.is_new_user === true && offerName) {
+        setAfterNext(target)
+        finishing.current = false
+        setBusy(false)
+        setStep('name')
+        return
+      }
       if (answer.data.is_new_user === true && sent.via === 'email' && offerPhoneNumber) {
         const guess = countryOfTimeZone(browserTimeZone())
         setExtraCountry(PHONE_COUNTRY_OPTIONS.some((option) => option.iso === guess) && guess ? guess : 'US')
@@ -741,8 +782,9 @@ export function LedverySignInCard({
   }
 
   function back(to: Step) {
-    if (busy) return
+    if (busy || disabled) return
     setError(null)
+    if (step === 'password' && to === 'start') requestAnimationFrame(() => passwordEntry.current?.focus())
     setStep(to)
   }
 
@@ -771,7 +813,21 @@ export function LedverySignInCard({
   )
 
   let content: ReactNode
-  if (step === 'contact' && contactInCard) {
+  if (password && (step === 'password' || !shown.length)) {
+    content = (
+      <>
+        {head(password.registering ? 'Create an account with a password' : 'Sign in with a password',
+          !shown.length ? null : fromContact.current && emailInCard ? 'contact' : 'start')}
+        <div ref={passwordPanel}>{password.form}</div>
+        {emailInCard && (
+          <div className="sm-ledvery-card__alternate">
+            <button type="button" className="sm-ledvery-card__link" disabled={disabled}
+              onClick={() => { setVia('email'); back('contact') }}>Email me a code instead</button>
+          </div>
+        )}
+      </>
+    )
+  } else if (step === 'contact' && contactInCard) {
     content = (
       <>
         {head(contactLabel, 'start')}
@@ -849,6 +905,10 @@ export function LedverySignInCard({
                 ? 'We text a 6-digit code to US and Canadian numbers. Message and data rates may apply.'
                 : 'We text you a 6-digit code. Message and data rates may apply.'
               : 'We email you a 6-digit code. No password needed.'}
+            {via === 'email' && password && (
+              <><br /><button className="sm-ledvery-card__link" type="button" disabled={busy || disabled}
+                onClick={() => openPassword(true)}>Use a password instead</button></>
+            )}
           </p>
         </form>
       </>
@@ -897,6 +957,40 @@ export function LedverySignInCard({
             </button>
           </div>
         </form>
+      </>
+    )
+  } else if (step === 'name') {
+    content = (
+      <>
+        {head(appName ? `Welcome to ${appName}` : 'Welcome', null)}
+        <p className="sm-ledvery-card__text">You’re signed in. What should we call you?</p>
+        <SignalForm id={notchId + '-name'} onSubmit={async event => {
+          event.preventDefault()
+          if (finishing.current) return
+          if (!name.trim()) {
+            setError('Enter your name or skip this step.')
+            event.currentTarget.querySelector('input')?.focus()
+            return
+          }
+          finishing.current = true
+          setBusy(true)
+          setError(null)
+          const answer = await postRoute(basePath, 'profile-name', { full_name: name.trim() })
+          if (answer.ok) return window.location.assign(afterNext)
+          finishing.current = false
+          setBusy(false)
+          setError('We couldn’t save your name. Try again or skip this step.')
+        }}>
+          <div className="sm-ledvery-card__form">
+            <SignalInput className="sm-ledvery-card__field" name="full_name" aria-label="Your name"
+              autoFocus autoComplete="name" placeholder="Your name" maxLength={100} required
+              value={name} onChange={event => setName(event.target.value)} {...fieldProps} />
+            {errorLine}
+            <button className="sm-ledvery-card__primary" type="submit" disabled={busy}>Save and continue</button>
+            <button className="sm-ledvery-card__link" type="button" disabled={busy}
+              onClick={() => window.location.assign(afterNext)}>Skip for now</button>
+          </div>
+        </SignalForm>
       </>
     )
   } else if (step === 'phone-number') {
@@ -1009,6 +1103,13 @@ export function LedverySignInCard({
         </div>
         {content}
       </div>
+      {step === 'start' && password && shown.length > 0 && (
+        <button type="button" className="sm-ledvery-card__password" ref={passwordEntry}
+          disabled={disabled || pending !== null} onClick={() => openPassword(false)}>
+          <span aria-hidden="true">▸</span>
+          <span>Sign in with {appName ? `your ${appName}` : 'your'} password</span>
+        </button>
+      )}
     </div>
   )
 }
