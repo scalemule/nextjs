@@ -275,3 +275,4 @@ export type { SecurityChallenge, SecurityChallengePrompt } from './security-chal
 
 export { captureLedveryArrival, forgetLedveryPreferences, ledveryArrival } from './ledvery-preferences'
 export { LedveryAppCard, type LedveryAppCardProps } from './components/LedveryAppCard'
+export { LedveryLinkCard } from './components/LedveryLinkCard'
