@@ -101,6 +101,10 @@ export interface LedverySignInRoutesConfig {
   cookies?: SessionCookieOptions
   /** Network boundary used to attest the browser address, as in `createAuthRoutes`. */
   clientContext?: ClientContextOptions
+  /** An email-backed account can use an enrolled number without creating a new phone-only identity. */
+  enrolledPhoneOnly?: boolean
+  /** Server-only continuation. Keep the pending challenge out of response JSON. */
+  onMfaRequired?: (message: string, via: 'phone' | 'email') => Response
   /**
    * Called after the session is set. A failure here never undoes the sign-in.
    * It may return cookies of the application's own (whole `Set-Cookie`
@@ -535,7 +539,13 @@ export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { 
       const next = returnTo(text(input?.next, 2048))
       // Another tab signed in meanwhile: the person is in, and the code is kept.
       if (await hasActiveAccount(request)) return json({ success: true, data: { next, is_new_user: false } }, 200)
-      const { response, result } = await auth(request, step.path, { [step.field]: contact, code, attempt_id: attempt })
+      const enrolled = config.enrolledPhoneOnly && step.field === 'phone'
+      const { response, result } = await auth(request, enrolled ? 'reader-methods' : step.path, {
+        [step.field]: contact, code, attempt_id: attempt, ...(enrolled ? { action: 'phone_login' } : {}),
+      })
+      if (response.status === 202 && result.error?.code === 'MFA_REQUIRED' && config.onMfaRequired) {
+        return config.onMfaRequired(result.error.message ?? '', step.field)
+      }
       const challenge = result.data?.challenge_id
       if (response.status === 409 && result.error?.code === 'LINK_REQUIRED' && challenge && UUID.test(challenge)) {
         // The address already has an account here: the connect step, as after Ledvery.

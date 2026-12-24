@@ -741,6 +741,20 @@ describe('sign-in inside the card', () => {
     expect(fetcher).not.toHaveBeenCalled()
   })
 
+  it('keeps enrolled phone sign-in and pending MFA distinct from creating a phone account', async () => {
+    const message = JSON.stringify({ pending_token: 'pending-test', mfa_method: 'totp' })
+    fetcher.mockResolvedValueOnce(Response.json({ success: false, error: { code: 'MFA_REQUIRED', message } }, { status: 202 }))
+    const onMfaRequired = vi.fn(() => Response.json({ success: false, error: { code: 'MFA_REQUIRED' } }, { status: 409 }))
+    const { POST } = createLedverySignInRoutes(config({ enrolledPhoneOnly: true, onMfaRequired }))
+    const response = await POST(post('phone-finish', { phone: '+15555550123', code: '654321', attempt_id: ATTEMPT }), params('phone-finish'))
+    const [url, init] = fetcher.mock.calls[0]
+    expect(new URL(url).pathname).toBe('/v1/auth/oauth/ledvery/reader-methods')
+    expect(JSON.parse(init.body).action).toBe('phone_login')
+    expect(onMfaRequired).toHaveBeenCalledWith(message, 'phone')
+    expect(response.headers.get('set-cookie')).toBeNull()
+    expect(await response.text()).not.toContain('pending-test')
+  })
+
   it('signs in with the code, in cookies only, credits the visit and tells the application how', async () => {
     fetcher.mockResolvedValueOnce(signedInAnswer({ is_new_user: true }))
     const onSignedIn = vi.fn()
