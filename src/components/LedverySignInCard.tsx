@@ -89,6 +89,10 @@ export interface LedverySignInCardProps {
    * Never use the attempted provider or a query parameter as evidence of success.
    */
   recoveryMethod?: LedverySignInMethod
+  /** Opt in only after the server confirms WebAuthn for the current origin. */
+  onPasskey?: () => void | Promise<void>
+  /** Displayed on the phone tab for applications using enrolled numbers only. */
+  phoneHint?: string
   /** The application's name, for the line under the buttons. */
   appName?: string
   /** Which tab "Use phone or email" opens on. Default: Phone in the United States and Canada (by time zone), else Email. */
@@ -475,6 +479,8 @@ export function LedverySignInCard({
   defaultContact,
   adaptive = true,
   recoveryMethod,
+  onPasskey,
+  phoneHint,
   offerPhoneNumber = true,
   offerName = false,
   theme = 'light',
@@ -569,10 +575,11 @@ export function LedverySignInCard({
   const phoneInCard = phoneCountries.length > 0
   const contactInCard = emailInCard || phoneInCard
   const linked = shown.filter((method) => method !== 'email' || !emailInCard)
-  const buttons: (LedverySignInMethod | 'contact')[] = contactInCard ? ['contact', ...linked] : linked
+  const buttons: (LedverySignInMethod | 'contact' | 'passkey')[] = contactInCard ? ['contact', ...linked] : linked
   const recovery = recoveryMethod && shown.includes(recoveryMethod) ? recoveryMethod : undefined
   const last = recovery ?? presentation.last
-  const first = recovery === 'email' && emailInCard ? 'contact' : recovery ?? presentation.first
+  if (onPasskey) buttons.push('passkey')
+  const first = recovery === 'email' && emailInCard ? 'contact' : recovery ?? presentation.first ?? (last === 'passkey' ? last : undefined)
   if (first && buttons.includes(first)) buttons.unshift(...buttons.splice(buttons.indexOf(first), 1))
   const remembered = (last === 'phone' && phoneInCard) || (last === 'email' && emailInCard) ? 'contact' : last
   const badge = <span className="sm-ledvery-card__last">Last used</span>
@@ -725,7 +732,19 @@ export function LedverySignInCard({
       return
     }
     const redirect = answer.data.redirect
-    if (answer.code === 'LINK_REQUIRED' && typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//')) {
+    if (answer.code === 'READER_EMAIL_REQUIRED' && emailInCard && sent.via === 'phone') {
+      finishing.current = false
+      tried.current = ''
+      setBusy(false)
+      setCode('')
+      setVia('email')
+      setStep('contact')
+      setError('Use your membership email first. You can add this number after checkout.')
+      return
+    }
+    if ((answer.code === 'LINK_REQUIRED' || answer.code === 'MFA_REQUIRED') &&
+        typeof redirect === 'string' && /^\/(?![\\/])/.test(redirect) &&
+        new URL(redirect, window.location.origin).origin === window.location.origin) {
       window.location.assign(redirect)
       return
     }
@@ -857,6 +876,7 @@ export function LedverySignInCard({
             ))}
           </div>
         ) : null}
+        {via === 'phone' && phoneHint && <p className="sm-ledvery-card__note">{phoneHint}</p>}
         <form className="sm-ledvery-card__form" noValidate onSubmit={sendCode}>
           {via === 'phone' ? (
             <div className="sm-ledvery-card__row">
@@ -1061,6 +1081,18 @@ export function LedverySignInCard({
       <>
         <div className="sm-ledvery-card__list">
           {buttons.map((method) => {
+            if (method === 'passkey') return (
+              <button key={method} type="button" className="sm-ledvery-card__button"
+                disabled={disabled || pending !== null} data-method="passkey" onClick={() => void onPasskey?.()}>
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none"
+                  stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="8" cy="8" r="4" /><path d="M1 21a7 7 0 0 1 12-5" />
+                  <circle cx="18" cy="11" r="3" /><path d="M18 14v7m0-3h2m-2 3h2" />
+                </svg>
+                <span className="sm-ledvery-card__label">Use a passkey</span>
+                {remembered === method && badge}
+              </button>
+            )
             if (method === 'contact') return (
               <button key={method}
                 type="button"

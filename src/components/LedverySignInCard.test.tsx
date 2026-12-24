@@ -54,6 +54,16 @@ afterEach(() => {
 })
 
 describe('LedverySignInCard', () => {
+  it('only offers a passkey to an opted-in client', () => {
+    const onPasskey = vi.fn()
+    const props = { methods: ['google'] as LedverySignInMethod[], appName: 'Network' }
+    const ui = render(<LedverySignInCard {...props} />)
+    expect(screen.queryByText('Use a passkey')).toBeNull()
+    ui.rerender(<LedverySignInCard {...props} onPasskey={onPasskey} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Use a passkey' }))
+    expect(onPasskey).toHaveBeenCalledOnce()
+  })
+
   it('shows only the methods given, always as email, Facebook, Google, Apple', () => {
     render(<LedverySignInCard methods={['apple', 'google', 'facebook', 'email']} />)
     expect(links().map((link) => link.textContent)).toEqual([

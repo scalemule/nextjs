@@ -3,7 +3,7 @@ export { ledveryArrival }
 import { LEDVERY_SIGN_IN_METHODS, type LedverySignInMethod } from './ledvery-methods'
 
 type Social = Exclude<LedverySignInMethod, 'email'>
-export type LedveryLastMethod = LedverySignInMethod | 'phone'
+export type LedveryLastMethod = LedverySignInMethod | 'phone' | 'passkey'
 export interface LedveryPresentation {
   first?: Social
   last?: LedveryLastMethod
@@ -19,7 +19,7 @@ function social(value: unknown): value is Social {
 
 /** Only a completed interactive flow may issue this presentation hint. Never used by Auth. */
 export function lastMethodCookie(value: unknown): string | undefined {
-  if (value !== 'phone' && !LEDVERY_SIGN_IN_METHODS.some(method => method === value)) return
+  if (value !== 'phone' && value !== 'passkey' && !LEDVERY_SIGN_IN_METHODS.some(method => method === value)) return
   return LAST + '=' + value + '; Path=/; Secure; SameSite=Lax; Max-Age=' + MONTH
 }
 
@@ -46,7 +46,7 @@ export function ledveryPresentation(): LedveryPresentation {
   const first = captureLedveryArrival()
   try {
     const last = document.cookie.split(';').map(c => c.trim()).find(c => c.startsWith(LAST + '='))?.split('=')[1]
-    if (social(last) || last === 'email' || last === 'phone') return { first, last }
+    if (social(last) || last === 'email' || last === 'phone' || last === 'passkey') return { first, last }
   } catch { /* Storage is optional. */ }
   return { first }
 }
