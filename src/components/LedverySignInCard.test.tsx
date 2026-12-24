@@ -558,3 +558,23 @@ describe('Existing app passwords', () => {
     expect(screen.getByText('Use email')).toBeTruthy()
   })
 })
+
+it('promotes only the known successful method during recovery, including in-card email', () => {
+  onPage('/account?fbclid=campaign')
+  const options = {
+    methods: ['facebook', 'google', 'email'] as const,
+    inCard: { email: true, phone: false, phoneCountryCodes: [] },
+  }
+  const { rerender } = render(<LedverySignInCard {...options} recoveryMethod="google" />)
+  const buttons = () => Array.from(card().querySelectorAll('[data-method]'), node => node.getAttribute('data-method'))
+  expect(buttons()).toEqual(['google', 'contact', 'facebook'])
+  expect(screen.getByText('Last used').closest('a')?.dataset.method).toBe('google')
+  rerender(<LedverySignInCard {...options} recoveryMethod="email" />)
+  expect(buttons()).toEqual(['contact', 'facebook', 'google'])
+  expect(screen.getByText('Last used').closest('button')?.dataset.method).toBe('contact')
+  rerender(<LedverySignInCard {...options} recoveryMethod="apple" />)
+  expect(buttons()).toEqual(['facebook', 'contact', 'google'])
+  expect(screen.queryByText('Last used')).toBeNull()
+  expect(document.cookie).not.toContain('__Host-sm-ledvery-last=')
+  localStorage.clear?.()
+})
