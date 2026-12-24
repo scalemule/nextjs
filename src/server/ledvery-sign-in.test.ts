@@ -888,3 +888,16 @@ describe('configuration', () => {
     }
   })
 })
+
+describe('same-site discovery', () => {
+  it('returns the intersection of offered and connected routes without credentials', async () => {
+    fetcher.mockResolvedValueOnce(Response.json({ client_id: 'example-web', methods: ['apple','email','facebook','google'] }))
+      .mockResolvedValueOnce(Response.json({ email: true, phone: false }))
+    const { GET } = createLedverySignInRoutes(config({ discoverMethods: true, providers: { email: 'scalemule_consumer', facebook: 'facebook' } }))
+    const result = await GET(request('methods'), params('methods'))
+    expect(result.headers.get('cache-control')).toContain('no-store')
+    expect(await result.json()).toEqual({ methods: ['email', 'facebook'], inCard: { email: true, phone: false, phoneCountryCodes: [] } })
+    const disabled = createLedverySignInRoutes(config())
+    expect((await disabled.GET(request('methods'), params('methods'))).status).toBe(404)
+  })
+})
