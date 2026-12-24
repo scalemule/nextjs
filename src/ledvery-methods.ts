@@ -4,7 +4,7 @@
  * (`@scalemule/nextjs/server`), so it imports nothing.
  */
 
-/** A way to sign in through Ledvery. Facebook is not offered by Ledvery yet. */
+/** A way to sign in through Ledvery. Only offer methods enabled for this client. */
 export type LedverySignInMethod = 'google' | 'apple' | 'facebook' | 'email'
 
 /**

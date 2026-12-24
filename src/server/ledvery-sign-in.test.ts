@@ -119,11 +119,12 @@ describe('start', () => {
     expect(location(byDefault).searchParams.get('upstream')).toBe('scalemule_consumer')
   })
 
-  it('offers Google, Apple and email by default, each with its Ledvery upstream', async () => {
-    const { GET } = createLedverySignInRoutes(config())
+  it('routes explicitly configured Google, Apple, Facebook and email, each with its Ledvery upstream', async () => {
+    const { GET } = createLedverySignInRoutes(config({ providers: { google: 'google', apple: 'apple_web', facebook: 'facebook', email: 'scalemule_consumer' } }))
     for (const [provider, upstream] of [
       ['google', 'google'],
       ['apple', 'apple_web'],
+      ['facebook', 'facebook'],
       ['email', 'scalemule_consumer'],
     ]) {
       fetcher.mockResolvedValueOnce(authorizeAnswer({ upstream }))
@@ -139,7 +140,7 @@ describe('start', () => {
 
   it('refuses a button the application does not offer without calling Auth', async () => {
     const { GET } = createLedverySignInRoutes(config())
-    for (const provider of ['facebook', 'Facebook', 'apple_web', 'scalemule_consumer', 'constructor', '__proto__', 'Google', 'гугл', '谷歌😀']) {
+    for (const provider of ['facebook', 'facebook-web', 'Facebook', 'apple_web', 'scalemule_consumer', 'constructor', '__proto__', 'Google', 'гугл', '谷歌😀']) {
       const response = await GET(request('start', { query: { provider, next: '/a' } }), params('start'))
       expect(location(response).pathname, provider).toBe('/sign-in')
       expect(location(response).searchParams.get('error')).toBe('unavailable')
