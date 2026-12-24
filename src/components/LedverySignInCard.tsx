@@ -83,6 +83,12 @@ export interface LedverySignInCardProps {
   }
   /** Use fixed ordering without reading or writing presentation preferences. */
   adaptive?: boolean
+  /**
+   * Successful method from Auth for this account's current recovery challenge.
+   * Takes priority over campaigns and browser preferences for this card only.
+   * Never use the attempted provider or a query parameter as evidence of success.
+   */
+  recoveryMethod?: LedverySignInMethod
   /** The application's name, for the line under the buttons. */
   appName?: string
   /** Which tab "Use phone or email" opens on. Default: Phone in the United States and Canada (by time zone), else Email. */
@@ -468,6 +474,7 @@ export function LedverySignInCard({
   appName,
   defaultContact,
   adaptive = true,
+  recoveryMethod,
   offerPhoneNumber = true,
   offerName = false,
   theme = 'light',
@@ -563,7 +570,9 @@ export function LedverySignInCard({
   const contactInCard = emailInCard || phoneInCard
   const linked = shown.filter((method) => method !== 'email' || !emailInCard)
   const buttons: (LedverySignInMethod | 'contact')[] = contactInCard ? ['contact', ...linked] : linked
-  const { first, last } = presentation
+  const recovery = recoveryMethod && shown.includes(recoveryMethod) ? recoveryMethod : undefined
+  const last = recovery ?? presentation.last
+  const first = recovery === 'email' && emailInCard ? 'contact' : recovery ?? presentation.first
   if (first && buttons.includes(first)) buttons.unshift(...buttons.splice(buttons.indexOf(first), 1))
   const remembered = (last === 'phone' && phoneInCard) || (last === 'email' && emailInCard) ? 'contact' : last
   const badge = <span className="sm-ledvery-card__last">Last used</span>
