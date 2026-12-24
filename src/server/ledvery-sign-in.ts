@@ -46,6 +46,8 @@
 
 import { resolveGatewayUrl, type ServerConfig } from './client'
 import { buildClientContextHeaders, extractClientContext, type ClientContextOptions } from './context'
+import { getLedverySignInMethods } from './ledvery-sign-in-methods'
+import { getLedveryNativeSignIn } from './ledvery-native-sign-in'
 import { lastMethodCookie } from '../ledvery-preferences'
 import { SESSION_COOKIE_NAME, withSession, type SessionCookieOptions } from './cookies'
 import { validateSafeRedirect } from './redirect'
@@ -77,6 +79,8 @@ export interface LedverySignInRoutesConfig {
    * the names `LedverySignInCard` uses. To opt in, include `facebook: 'facebook'` once the issuer enables it.
    */
   providers?: Record<string, LedveryUpstream>
+  /** Use the standard enabled provider names, including Facebook, for LedveryAppCard. */
+  discoverMethods?: boolean
   /** Where these routes are mounted. Default `/api/auth/ledvery`. */
   basePath?: string
   /** The sign-in page: failures and the connect step return here. Default `/sign-in`. */
@@ -178,7 +182,8 @@ export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { 
   const defaultReturn = config.defaultReturn ?? '/'
   const issuer = new URL(config.issuer ?? process.env.SCALEMULE_LEDVERY_ISSUER ?? 'https://api.ledvery.com').origin
   const callback = origin + basePath + '/callback'
-  const providers = config.providers ?? DEFAULT_PROVIDERS
+  const providers = config.providers ?? (config.discoverMethods
+    ? { ...DEFAULT_PROVIDERS, facebook: 'facebook' as const } : DEFAULT_PROVIDERS)
   for (const [name, upstream] of Object.entries(providers)) {
     if (!UPSTREAMS.includes(upstream)) throw new Error(`Unknown Ledvery upstream for "${name}": ${upstream}`)
   }
@@ -340,6 +345,14 @@ export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { 
 
   const GET: RouteHandler = async (request, context) => {
     const { action } = await context.params
+    if (action === 'methods' && config.discoverMethods) {
+      const [available, inCard] = await Promise.all([
+        getLedverySignInMethods({ clientId: config.clientId, issuer }),
+        getLedveryNativeSignIn({ client: config.client }),
+      ])
+      const methods = available.filter(method => Object.prototype.hasOwnProperty.call(providers, method))
+      return json({ methods, inCard }, 200)
+    }
     if (action !== 'start' && action !== 'callback') return new Response(null, { status: 404 })
     const query = new URL(request.url).searchParams
     const next = returnTo(action === 'start' ? query.get('next') : readCookie(request, NEXT))
