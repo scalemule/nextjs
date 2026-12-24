@@ -5,6 +5,7 @@ export default defineConfig([
   {
     entry: [
       'src/index.ts', // Main client-side entry
+      'src/ledvery-arrival.ts', // React-free redirect and proxy helpers
       'src/client.ts', // Standalone client
       'src/server/index.ts', // Server-side entry
       'src/server/auth.ts', // 1-line auth route export
