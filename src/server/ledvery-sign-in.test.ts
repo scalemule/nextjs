@@ -339,6 +339,7 @@ describe('callback', () => {
     // The visitor that began the sign-in is credited with the new account.
     expect(init.headers['x-anonymous-id']).toBe(VISITOR)
 
+    expect(cookieNamed(response, '__Host-sm-ledvery-last')).toContain('=google; Path=/; Secure; SameSite=Lax; Max-Age=2592000')
     const session = cookieNamed(response, 'sm_session')
     expect(session).toContain(`sm_session=${TOKEN}`)
     expect(session).toContain('HttpOnly')

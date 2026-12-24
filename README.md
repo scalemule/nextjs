@@ -577,3 +577,9 @@ refreshes `/me`. Configure the factory's fixed `handoffAudience` and
 a revoked session. The platform requires the customer's secret API key to issue
 or consume them. Never expose a generic browser endpoint for issuing codes from
 an existing cookie, and never place the session itself in a popup payload.
+
+### Returning visitors and campaigns
+
+Mount `<LedveryArrival />` from `@scalemule/nextjs` in your client layout to capture an arrival before navigation to the sign-in page. The card also checks on mount. A recognized Facebook, Google or Apple campaign or referral moves only that available provider to the top. Other buttons keep their relative order. Absent a signal the order stays familiar. The card never submits automatically. Use `utm_source=facebook`, `google` or `apple` for campaigns. Ambiguous click IDs have no effect.
+
+The host retains just the first provider and an expiry for 30 days. The matching sign-in routes set a separate host-only, script-readable 30-day provider hint on successful sign-in. This drives "Last used" and the phone/email tab. Neither hint carries a user ID or grants access. A new campaign can promote a different method without losing that badge. No cross-domain preference tracking. Call `forgetLedveryPreferences()` on shared devices. For fixed order, omit the arrival component and pass `adaptive={false}`. The issuer policy and the configured server routes must both allow each displayed method.

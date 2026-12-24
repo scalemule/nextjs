@@ -46,6 +46,7 @@
 
 import { resolveGatewayUrl, type ServerConfig } from './client'
 import { buildClientContextHeaders, extractClientContext, type ClientContextOptions } from './context'
+import { lastMethodCookie } from '../ledvery-preferences'
 import { SESSION_COOKIE_NAME, withSession, type SessionCookieOptions } from './cookies'
 import { validateSafeRedirect } from './redirect'
 
@@ -302,6 +303,8 @@ export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { 
     request: Request,
     headers: Headers
   ): Promise<void> {
+    const hint = lastMethodCookie(provider)
+    if (hint) headers.append('Set-Cookie', hint)
     if (!config.onSignedIn || !data?.user?.id) return
     try {
       const extra = await config.onSignedIn(

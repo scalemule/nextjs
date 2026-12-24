@@ -42,6 +42,7 @@ import React, {
 } from 'react'
 import { getProxyAnonymousId } from '../hooks/useAuth'
 import { orderLedverySignInMethods, type LedverySignInMethod } from '../ledvery-methods'
+import { captureLedveryArrival, ledveryPresentation, type LedveryPresentation } from '../ledvery-preferences'
 import { LOCKUP_DOTS, LOCKUP_LINES, LOCKUP_SHAPES, LOCKUP_VIEWBOX } from './ledvery-lockup'
 import {
   PHONE_COUNTRY_OPTIONS,
@@ -63,7 +64,7 @@ export interface LedveryInCardSignIn {
 }
 
 export interface LedverySignInCardProps {
-  /** The methods to show. Always shown in the order email, Facebook, Google, Apple; unknown names are ignored. */
+  /** The methods to show. Campaigns can promote an enabled method. Unknown names are ignored. */
   methods: readonly LedverySignInMethod[]
   /**
    * Sign-in inside the card, from `getLedveryNativeSignIn()`. Needs `email`
@@ -71,6 +72,8 @@ export interface LedverySignInCardProps {
    * the email button opens Ledvery's page.
    */
   inCard?: LedveryInCardSignIn
+  /** Use fixed ordering without reading or writing presentation preferences. */
+  adaptive?: boolean
   /** The application's name, for the line under the buttons. */
   appName?: string
   /** Which tab "Use phone or email" opens on. Default: Phone in the United States and Canada (by time zone), else Email. */
@@ -172,6 +175,9 @@ const CSS = `
 .sm-ledvery-card__button[aria-disabled="true"],.sm-ledvery-card__button:disabled{cursor:not-allowed;opacity:.55}
 .sm-ledvery-card__button[aria-busy="true"]{cursor:progress;opacity:1}
 .sm-ledvery-card__mark{display:block;flex:none}
+.sm-ledvery-card__last{display:block;flex:none;font-size:11px;font-weight:600;color:var(--sm-lc-link);padding:2px 7px;border-radius:20px;background:var(--sm-lc-segment);line-height:16px}
+.sm-ledvery-card__button:has(.sm-ledvery-card__last){height:auto;min-height:48px;flex-wrap:wrap;row-gap:2px;padding:6px 8px}
+.sm-ledvery-card__button:has(.sm-ledvery-card__last) .sm-ledvery-card__label{white-space:normal}
 .sm-ledvery-card__label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sm-ledvery-card__spinner{display:block;flex:none;width:18px;height:18px;border:2px solid var(--sm-lc-btn-border);border-top-color:var(--sm-lc-text);border-radius:50%;animation:sm-ledvery-card-spin .8s linear infinite}
 .sm-ledvery-card__note{margin:14px 4px 0;padding:0;font-size:12px;font-weight:400;line-height:1.5;text-align:center;color:var(--sm-lc-muted)}
@@ -429,11 +435,18 @@ interface Sent {
 
 const CODE_DIGITS = 6
 
+/** Mount once in the app layout so a campaign survives the trip to sign-in. */
+export function LedveryArrival() {
+  useEffect(() => { captureLedveryArrival() }, [])
+  return null
+}
+
 export function LedverySignInCard({
   methods,
   inCard,
   appName,
   defaultContact,
+  adaptive = true,
   offerPhoneNumber = true,
   theme = 'light',
   surface,
@@ -445,6 +458,10 @@ export function LedverySignInCard({
   footnote,
   className,
 }: LedverySignInCardProps) {
+  const [presentation, setPresentation] = useState<LedveryPresentation>({})
+  useEffect(() => {
+    setPresentation(adaptive ? ledveryPresentation() : {})
+  }, [adaptive])
   const notchId = useId()
   const errorId = useId()
   const [pending, setPending] = useState<LedverySignInMethod | 'contact' | null>(null)
@@ -506,6 +523,11 @@ export function LedverySignInCard({
   const phoneInCard = phoneCountries.length > 0
   const contactInCard = emailInCard || phoneInCard
   const linked = shown.filter((method) => method !== 'email' || !emailInCard)
+  const buttons: (LedverySignInMethod | 'contact')[] = contactInCard ? ['contact', ...linked] : linked
+  const { first, last } = presentation
+  if (first && buttons.includes(first)) buttons.unshift(...buttons.splice(buttons.indexOf(first), 1))
+  const remembered = (last === 'phone' && phoneInCard) || (last === 'email' && emailInCard) ? 'contact' : last
+  const badge = <span className="sm-ledvery-card__last">Last used</span>
   const contactLabel = emailInCard && phoneInCard ? 'Use phone or email' : emailInCard ? 'Use email' : 'Use phone'
   const onlyUsAndCanada = phoneCountries.every((option) => option.iso === 'US' || option.iso === 'CA')
 
@@ -565,7 +587,8 @@ export function LedverySignInCard({
     setPending(null)
     if (stayHere) return
     const zone = browserTimeZone()
-    const preferPhone = defaultContact ? defaultContact === 'phone' : inUsOrCanada(zone)
+    const preferred = defaultContact ?? (last === 'phone' || last === 'email' ? last : undefined)
+    const preferPhone = preferred ? preferred === 'phone' : inUsOrCanada(zone)
     setVia(phoneInCard && (preferPhone || !emailInCard) ? 'phone' : 'email')
     const guess = countryOfTimeZone(zone)
     setCountry(phoneCountries.find((option) => option.iso === guess)?.iso ?? phoneCountries[0]?.iso ?? 'US')
@@ -929,21 +952,22 @@ export function LedverySignInCard({
     content = (
       <>
         <div className="sm-ledvery-card__list">
-          {contactInCard ? (
-            <button
-              type="button"
-              className="sm-ledvery-card__button"
-              disabled={disabled}
-              aria-disabled={disabled || (pending !== null && pending !== 'contact') || undefined}
-              aria-busy={pending === 'contact' || undefined}
-              data-method="contact"
-              onClick={() => void openContact()}
-            >
-              {pending === 'contact' ? spinner : <PersonIcon color={colors.text} />}
-              <span className="sm-ledvery-card__label">{contactLabel}</span>
-            </button>
-          ) : null}
-          {linked.map((method) => {
+          {buttons.map((method) => {
+            if (method === 'contact') return (
+              <button key={method}
+                type="button"
+                className="sm-ledvery-card__button"
+                disabled={disabled}
+                aria-disabled={disabled || (pending !== null && pending !== 'contact') || undefined}
+                aria-busy={pending === 'contact' || undefined}
+                data-method="contact"
+                onClick={() => void openContact()}
+              >
+                {pending === 'contact' ? spinner : <PersonIcon color={colors.text} />}
+                <span className="sm-ledvery-card__label">{contactLabel}</span>
+                {remembered === method && badge}
+              </button>
+            )
             const working = pending === method
             const off = disabled || (pending !== null && !working)
             return (
@@ -959,6 +983,7 @@ export function LedverySignInCard({
               >
                 {working ? spinner : <MethodMark method={method} text={colors.text} apple={colors.apple} />}
                 <span className="sm-ledvery-card__label">Continue with {LABELS[method]}</span>
+                {remembered === method && badge}
               </a>
             )
           })}
