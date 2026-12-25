@@ -584,6 +584,8 @@ Mount `<LedveryArrival />` from `@scalemule/nextjs` in your client layout to cap
 
 The host retains just the first provider and an expiry for 30 days. The matching sign-in routes set a separate host-only, script-readable 30-day provider hint on successful sign-in. This drives "Last used" and the phone/email tab. Neither hint carries a user ID or grants access. A new campaign can promote a different method without losing that badge. No cross-domain preference tracking. Call `forgetLedveryPreferences()` on shared devices. For fixed order, omit the arrival component and pass `adaptive={false}`. The issuer policy and the configured server routes must both allow each displayed method.
 
+During account recovery, `recoveryMethod` moves a method to the front. Set `recoveryMethodIsLastUsed` only if your server identified it from the account’s latest successful sign-in. The card then shows one “Last used” badge for that account instead of the browser hint. This setting never writes browser history. Leave it off for recommendations, campaign attribution and incomplete attempts.
+
 ### Client-rendered login pages
 
 Set `discoverMethods: true` in `createLedverySignInRoutes` and mount `<LedveryAppCard appName="Example" next="/account" />` in the client. This opts the routes into Facebook support. An explicit server provider map still restricts the choices. The component reads the same-origin methods endpoint and includes email only when in-card code delivery is enabled. Use `contactOnly` in embedded webviews that cannot open provider consent. Keep application-specific ownership checks and return paths in the route. For server-rendered choices, continue using `LedverySignInCard` directly.

@@ -631,3 +631,23 @@ it('keeps the browser’s last success distinct from the account hint on recover
     localStorage.clear?.()
   }
 })
+
+it('shows exactly one account badge only for an available, confirmed recovery method', () => {
+  const cookies = vi.spyOn(document, 'cookie', 'get').mockReturnValue('__Host-sm-ledvery-last=google')
+  try {
+    onPage('/membership?proof=1')
+    const options = {methods: ['apple', 'google', 'facebook', 'email'] as const, inCard: {email: true, phone: false, phoneCountryCodes: []}}
+    const { rerender } = render(<LedverySignInCard {...options} recoveryMethod="apple" recoveryMethodIsLastUsed />)
+    expect(screen.getByText('Last used').closest('a')?.dataset.method).toBe('apple')
+    expect(screen.getByText('Last used').title).toBe('Last used for this account')
+    rerender(<LedverySignInCard {...options} recoveryMethod="email" recoveryMethodIsLastUsed />)
+    expect(screen.getByText('Last used').closest('button')?.dataset.method).toBe('contact')
+    rerender(<LedverySignInCard methods={['google']} recoveryMethod="apple" recoveryMethodIsLastUsed />)
+    expect(screen.queryByText('Last used')).toBeNull()
+    rerender(<LedverySignInCard {...options} />)
+    expect(screen.getByText('Last used').closest('a')?.dataset.method).toBe('google')
+  } finally {
+    cookies.mockRestore()
+    localStorage.clear?.()
+  }
+})

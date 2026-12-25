@@ -85,10 +85,15 @@ export interface LedverySignInCardProps {
   adaptive?: boolean
   /**
    * Optional ordering hint from Auth for the current recovery challenge.
-   * This can move a method to the front, but only a successful sign-in
-   * remembered by this browser gets the Last used badge.
+   * By default this controls order only. The badge uses browser history.
    */
   recoveryMethod?: LedverySignInMethod
+  /**
+   * Opt in when Auth derived recoveryMethod from the account’s most recent
+   * successful sign-in. Never use for an ad source or a sign-in attempt.
+   * Overrides the browser badge for this challenge only, without saving it.
+   */
+  recoveryMethodIsLastUsed?: boolean
   /** Opt in only after the server confirms WebAuthn for the current origin. */
   onPasskey?: () => void | Promise<void>
   /** Displayed on the phone tab for applications using enrolled numbers only. */
@@ -479,6 +484,7 @@ export function LedverySignInCard({
   defaultContact,
   adaptive = true,
   recoveryMethod,
+  recoveryMethodIsLastUsed = false,
   onPasskey,
   phoneHint,
   offerPhoneNumber = true,
@@ -577,12 +583,17 @@ export function LedverySignInCard({
   const linked = shown.filter((method) => method !== 'email' || !emailInCard)
   const buttons: (LedverySignInMethod | 'contact' | 'passkey')[] = contactInCard ? ['contact', ...linked] : linked
   const recovery = recoveryMethod && shown.includes(recoveryMethod) ? recoveryMethod : undefined
-  const last = presentation.last
+  const last = recoveryMethodIsLastUsed ? recovery : presentation.last
   if (onPasskey) buttons.push('passkey')
   const first = recovery === 'email' && emailInCard ? 'contact' : recovery ?? presentation.first ?? (last === 'passkey' ? last : undefined)
   if (first && buttons.includes(first)) buttons.unshift(...buttons.splice(buttons.indexOf(first), 1))
   const remembered = (last === 'phone' && phoneInCard) || (last === 'email' && emailInCard) ? 'contact' : last
-  const badge = <span className="sm-ledvery-card__last">Last used</span>
+  const badge = (
+    <span className="sm-ledvery-card__last"
+      title={recoveryMethodIsLastUsed ? 'Last used for this account' : 'Last used in this browser'}>
+      Last used
+    </span>
+  )
   const contactLabel = emailInCard && phoneInCard ? 'Use phone or email' : emailInCard ? 'Use email' : 'Use phone'
   const onlyUsAndCanada = phoneCountries.every((option) => option.iso === 'US' || option.iso === 'CA')
 
