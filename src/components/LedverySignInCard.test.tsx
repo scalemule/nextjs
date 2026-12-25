@@ -308,6 +308,38 @@ describe('LedverySignInCard, sign-in inside the card', () => {
     await settle()
   }
 
+  it('reports just the active step and keeps an in-flight code tied to the selected method', async () => {
+    const steps = vi.fn()
+    let resolve!: (response: Response) => void
+    fetcher.mockImplementationOnce(() => new Promise<Response>(done => { resolve = done }))
+    await open({ onStepChange: steps })
+    const email = screen.getByLabelText('Email address') as HTMLInputElement
+    fireEvent.change(email, { target: { value: 'reader@example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }))
+    await settle()
+    expect(email.readOnly).toBe(true)
+    expect((screen.getByRole('button', { name: 'Phone' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Back' }) as HTMLButtonElement).disabled).toBe(true)
+    await act(async () => resolve(await sent('email', 'reader@example.com')))
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(steps.mock.calls).toEqual([['start'], ['contact'], ['code'], ['contact'], ['start']])
+  })
+
+  it('clears a blocked code request when the reader switches to passkey', async () => {
+    const onPasskey = vi.fn()
+    fetcher.mockImplementationOnce(() => answer({ success: false, error: { code: 'TRUST_SCORE_TOO_LOW' } }, 403))
+    await open({ onPasskey })
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'reader@example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }))
+    await settle()
+    expect(screen.getByRole('alert')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Use a passkey' }))
+    expect(onPasskey).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('offers the same chooser on a protected send refusal without retrying, navigating or losing the address', async () => {
     fetcher.mockImplementationOnce(() => answer({ success: false, error: { code: 'TRUST_SCORE_TOO_LOW', message: 'suspicious activity' } }, 403))
     await open()
