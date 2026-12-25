@@ -127,6 +127,8 @@ export interface LedverySignInCardProps {
    * stay; the buttons then work again.
    */
   onSelect?: (method: LedverySignInMethod) => void | boolean | Promise<void | boolean>
+  /** Let the host show recovery choices only on the method picker. No contact or credential data. */
+  onStepChange?: (step: Step) => void
   /** Turns every button off, for example while another form on the page is sending. */
   disabled?: boolean
   /**
@@ -495,6 +497,7 @@ export function LedverySignInCard({
   basePath = '/api/auth/ledvery',
   startHref,
   onSelect,
+  onStepChange,
   disabled = false,
   footnote,
   className,
@@ -513,6 +516,7 @@ export function LedverySignInCard({
   const [here, setHere] = useState<string | undefined>(undefined)
 
   const [step, setStep] = useState<Step>('start')
+  useEffect(() => { onStepChange?.(step) }, [step, onStepChange])
   const [via, setVia] = useState<Via>('email')
   const [name, setName] = useState('')
   const [typedEmail, setTypedEmail] = useState('')
@@ -626,6 +630,7 @@ export function LedverySignInCard({
     event.preventDefault()
     if (disabled || going.current) return
     going.current = true
+    setError(null)
     setPending(method)
     const stay = () => {
       going.current = false
@@ -853,7 +858,7 @@ export function LedverySignInCard({
   const head = (title: string, to: Step | null) => (
     <div className="sm-ledvery-card__head">
       {to ? (
-        <button type="button" className="sm-ledvery-card__back" aria-label="Back" onClick={() => back(to)}>
+        <button type="button" className="sm-ledvery-card__back" aria-label="Back" disabled={busy || disabled} onClick={() => back(to)}>
           <BackIcon />
         </button>
       ) : null}
@@ -888,6 +893,7 @@ export function LedverySignInCard({
               <button
                 key={option}
                 type="button"
+                disabled={busy || disabled}
                 aria-pressed={via === option}
                 onClick={() => {
                   setVia(option)
@@ -906,6 +912,7 @@ export function LedverySignInCard({
               <select
                 className="sm-ledvery-card__field"
                 aria-label="Country"
+                disabled={busy || disabled}
                 value={country}
                 onChange={(event) => setCountry(event.target.value)}
               >
@@ -921,6 +928,7 @@ export function LedverySignInCard({
                 type="tel"
                 inputMode="tel"
                 autoComplete="tel-national"
+                readOnly={busy || disabled}
                 placeholder="Phone number"
                 aria-label="Phone number"
                 maxLength={32}
@@ -936,6 +944,7 @@ export function LedverySignInCard({
               type="email"
               inputMode="email"
               autoComplete="email"
+              readOnly={busy || disabled}
               autoCapitalize="none"
               spellCheck={false}
               placeholder="Email address"
@@ -1107,7 +1116,7 @@ export function LedverySignInCard({
           {buttons.map((method) => {
             if (method === 'passkey') return (
               <button key={method} type="button" className="sm-ledvery-card__button"
-                disabled={disabled || pending !== null} data-method="passkey" onClick={() => void onPasskey?.()}>
+                disabled={disabled || pending !== null} data-method="passkey" onClick={() => { setError(null); void onPasskey?.() }}>
                 <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none"
                   stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="8" cy="8" r="4" /><path d="M1 21a7 7 0 0 1 12-5" />
