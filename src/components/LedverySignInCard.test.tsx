@@ -577,13 +577,30 @@ describe('LedverySignInCard, sign-in inside the card', () => {
   it('ranks every rule of its own above a page that styles all buttons, titles and fields', () => {
     const { container } = render(<LedverySignInCard methods={['google']} />)
     const css = container.querySelector('style')?.textContent ?? ''
-    const over = ':not(#sm-lc#sm-lc)'
+    const over = ':not(#sm-lc):not(#sm-lc)'
     for (const part of ['button', 'back', 'primary', 'title', 'field', 'note', 'segment']) {
       expect(css).toContain(`.sm-ledvery-card__${part}${over}`)
     }
     // Each selector that starts a rule, or follows a comma, carries it. ("__note *" is what the page keeps.)
     expect(css.match(/(?:^|\n\s*|,)(?:select)?\.sm-ledvery-card__[a-z-]+(?!:not\(#sm-lc)(?![a-z-]| \*)/g)).toBeNull()
     expect(css).toContain('{all:revert;box-sizing:border-box}')
+    // The message under a field is Signals' to draw.
+    expect(css).toContain('.sm-signal-field *')
+  })
+
+  it("leaves the card's own place on the page to the application's class", () => {
+    const { container } = render(<LedverySignInCard methods={['google']} className="hidden" />)
+    const css = container.querySelector('style')?.textContent ?? ''
+    const root = /\n\.sm-ledvery-card:not\(#sm-lc\):not\(#sm-lc\)\{([^}]*)\}/.exec(css)![1]
+    expect(root).not.toMatch(/(^|;)(display|width|margin):/)
+    expect(root).toContain('padding:18px 0 0')
+  })
+
+  it("holds its icons' size and lines against a page that styles every svg", () => {
+    const { container } = render(<LedverySignInCard methods={['email']} />)
+    const lock = container.querySelector<SVGElement>('.sm-ledvery-card__lock')!
+    expect(lock.style.fill).toBe('none')
+    expect(lock.style.width).toBe('14px')
   })
 
   it("leaves the application's own password form to the page", () => {
@@ -595,15 +612,18 @@ describe('LedverySignInCard, sign-in inside the card', () => {
   })
 
   it('takes the plain colour it sits on when the application names none', () => {
-    const surface = (style: React.CSSProperties, given?: string) => {
+    const surface = (style: React.CSSProperties, given?: string, theme?: 'dark') => {
       const { container, unmount } = render(
-        <div style={{ backgroundColor: 'rgb(232, 238, 244)' }}><div style={style}><LedverySignInCard methods={['google']} surface={given} /></div></div>)
+        <div style={{ backgroundColor: 'rgb(232, 238, 244)' }}><div style={style}><LedverySignInCard methods={['google']} surface={given} theme={theme} /></div></div>)
       const found = container.querySelector<HTMLElement>('.sm-ledvery-card')!.style.getPropertyValue('--sm-lc-surface')
       unmount()
       return found
     }
     expect(surface({})).toBe('rgb(232, 238, 244)')
-    expect(surface({ backgroundColor: 'rgb(1, 2, 3)' })).toBe('rgb(1, 2, 3)')
+    // The light card's navy text would vanish on a dark panel, and the other way round.
+    expect(surface({ backgroundColor: 'rgb(26, 46, 72)' })).toBe('#F4F6FB')
+    expect(surface({ backgroundColor: 'rgb(26, 46, 72)' }, undefined, 'dark')).toBe('rgb(26, 46, 72)')
+    expect(surface({}, undefined, 'dark')).toBe('#1B1E26')
     expect(surface({ backgroundColor: 'rgba(1, 2, 3, 0.5)' })).toBe('#FFFFFF')
     expect(surface({ backgroundImage: 'linear-gradient(red, blue)' })).toBe('#FFFFFF')
     expect(surface({}, '#123456')).toBe('#123456')
