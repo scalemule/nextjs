@@ -101,7 +101,7 @@ export default function SignInButtons({ methods }: { methods: LedverySignInMetho
       appName="Example"            // for the line under the buttons
       next="/dashboard"            // default: the current page
       theme="light"                // or "dark"
-      surface="#FFFFFF"            // the colour behind the card
+      surface="#FFFFFF"            // the colour behind the card (default: the plain colour it sits on)
       onSelect={(method) => track('sign_in_started', { method })}  // runs before the browser leaves
     />
   )

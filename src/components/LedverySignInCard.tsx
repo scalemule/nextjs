@@ -108,7 +108,7 @@ export interface LedverySignInCardProps {
   offerName?: boolean
   /** Default `light`. */
   theme?: 'light' | 'dark'
-  /** The colour behind the card. Ledvery's name sits on the card's top edge over this colour. Default white (light) or `#14161B` (dark). */
+  /** The colour behind the card. Ledvery's name sits on the card's top edge over this colour. Default: the plain colour found behind the card; the card's own colour, as a tab, where the theme's text would not read on it; else white (light) or `#14161B` (dark). */
   surface?: string
   /** Where the person lands after signing in (a path on this site). Default: the current page. */
   next?: string
@@ -186,11 +186,13 @@ const THEMES = {
   },
 } as const
 
-const CSS = `
+/** Raise it with every change to how the card looks: ScaleMule's check of the live sites reads it to find an old card. */
+const LEDVERY_CARD_LOOK = 2
+
+const RULES = `
 .sm-ledvery-card{container:sm-ledvery / inline-size;box-sizing:border-box;width:100%;min-width:0;padding-top:18px}
-.sm-ledvery-card *,.sm-ledvery-card *::before,.sm-ledvery-card *::after{box-sizing:border-box}
 .sm-ledvery-card__tray{position:relative;margin:0;border:1px solid var(--sm-lc-border);border-radius:22px;background:var(--sm-lc-tray);padding:30px 16px 16px;box-shadow:inset 0 0 0 4px var(--sm-lc-ring)}
-.sm-ledvery-card__notch{position:absolute;top:-18px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:7px;margin:0;padding:0 13px;background:linear-gradient(to bottom,var(--sm-lc-surface) 0 18px,var(--sm-lc-tray) 18px 100%);white-space:nowrap}
+.sm-ledvery-card__notch{position:absolute;top:-18px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:7px;margin:0;padding:0 13px;background:linear-gradient(to bottom,var(--sm-lc-surface) 0 18px,var(--sm-lc-tray) 18px 100%);border-radius:var(--sm-lc-tab);white-space:nowrap}
 .sm-ledvery-card__lock{display:block;flex:none}
 .sm-ledvery-card__secured{font-size:13px;font-weight:500;line-height:normal;color:var(--sm-lc-muted)}
 .sm-ledvery-card__lockup{display:block;flex:none;width:91px;height:36px;margin-left:-5px;color:var(--sm-lc-lockup)}
@@ -245,6 +247,50 @@ select.sm-ledvery-card__field{flex:none;width:auto;max-width:46%;padding:0 10px}
 @keyframes sm-ledvery-card-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.sm-ledvery-card__spinner{animation-duration:2.4s}}
 `
+
+/** Matches everything, and outranks any selector a page writes for its own buttons, titles and fields. */
+const OVER_THE_PAGE = ':not(#sm-lc):not(#sm-lc)'
+
+/**
+ * The card looks the same on every site. A page often styles every button, link, title or field
+ * inside a wrapper (`.page button { … }`), and such a rule would outrank one class of the card's.
+ * So the page's rules for elements are taken back inside the card, and the card's own rules rank
+ * above them. The application's own password form (`__host`) keeps the page's rules, and a field's
+ * error (`sm-signal-field`) keeps the look Signals gives it. The host's class on the card itself
+ * still sets its margin, width and display.
+ * A page that restyles the card on purpose names its class and says `!important`.
+ */
+const CSS = `
+:where(.sm-ledvery-card) :where(div,p,h1,h2,h3,span,strong,a,button,form,fieldset,label,input,select):where(:not(.sm-ledvery-card__host *,.sm-ledvery-card__note *,.sm-signal-field,.sm-signal-field *))${OVER_THE_PAGE}{all:revert;box-sizing:border-box}
+.sm-ledvery-card${OVER_THE_PAGE}{padding:18px 0 0;border:0;font-size:16px;font-style:normal;font-weight:400;line-height:1.5;letter-spacing:normal;word-spacing:normal;text-align:start;text-indent:0;text-transform:none;white-space:normal;color:var(--sm-lc-text)}
+.sm-ledvery-card__host *{box-sizing:border-box}
+${RULES.replace(/(^|\n\s*|[,{])((?:select)?\.sm-ledvery-card__[a-z-]+)/g, `$1$2${OVER_THE_PAGE}`)}`
+
+/** A colour the theme's text reads on: near white for the light card, near black for the dark one. */
+function suits(colour: string, theme: 'light' | 'dark'): boolean {
+  const channels = /^rgb\((\d+)[, ]+(\d+)[, ]+(\d+)\)$/.exec(colour)?.slice(1).map((value) => {
+    const part = Number(value) / 255
+    return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4
+  })
+  if (!channels) return false
+  const light = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+  return theme === 'light' ? light >= 0.6 : light <= 0.06
+}
+
+/** The plain colour the card sits on, or undefined when it is a picture, see-through or not set. */
+function colourBehind(card: HTMLElement | null): string | undefined {
+  for (let node = card?.parentElement; node; node = node.parentElement) {
+    const { backgroundColor: colour, backgroundImage: image } = getComputedStyle(node)
+    if (image && image !== 'none') return undefined
+    if (!colour || colour === 'transparent' || /^rgba\(.*,\s*0\)$/.test(colour)) continue
+    return /^rgb\(/.test(colour) ? colour : undefined
+  }
+  return undefined
+}
+
+/** An icon's size and lines, set on the element so a page's `svg { … }` rule cannot change them. */
+const icon = (size: number, stroke = 'none', strokeWidth = 1): CSSProperties =>
+  ({ width: size, height: size, fill: stroke === 'none' ? '#000000' : 'none', stroke, strokeWidth })
 
 /** "A", "A and B", "A, B and C". */
 function joinNames(names: readonly string[]): string {
@@ -354,6 +400,7 @@ function LockIcon({ color }: { color: string }) {
       fill="none"
       stroke={color}
       strokeWidth="2.2"
+      style={icon(14, color, 2.2)}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -367,7 +414,7 @@ function LockIcon({ color }: { color: string }) {
 
 function LedveryLockup() {
   return (
-    <svg className="sm-ledvery-card__lockup" viewBox={LOCKUP_VIEWBOX} role="img" aria-label="Ledvery" focusable="false">
+    <svg className="sm-ledvery-card__lockup" style={{ fill: 'none', stroke: 'none', strokeWidth: 1 }} viewBox={LOCKUP_VIEWBOX} role="img" aria-label="Ledvery" focusable="false">
       <g fill="none" stroke="currentColor" strokeLinecap="round">
         {LOCKUP_LINES.map(([x1, y1, x2, y2, width], index) => (
           <line key={index} x1={x1} y1={y1} x2={x2} y2={y2} strokeWidth={width} />
@@ -378,7 +425,7 @@ function LedveryLockup() {
           <circle key={index} cx={cx} cy={cy} r={r} />
         ))}
         {LOCKUP_SHAPES.map((d, index) => (
-          <path key={index} d={d} />
+          <path key={index} d={d} fillRule="evenodd" />
         ))}
       </g>
     </svg>
@@ -395,6 +442,7 @@ function PersonIcon({ color }: { color: string }) {
       fill="none"
       stroke={color}
       strokeWidth="1.8"
+      style={icon(19, color, 1.8)}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -408,7 +456,7 @@ function PersonIcon({ color }: { color: string }) {
 
 function BackIcon() {
   return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    <svg style={icon(22, 'currentColor', 2)} width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
       <path d="M15 5l-7 7 7 7" />
     </svg>
   )
@@ -419,7 +467,7 @@ function MethodMark({ method, text, apple }: { method: LedverySignInMethod; text
   switch (method) {
     case 'google':
       return (
-        <svg {...common} width="19" height="19" viewBox="0 0 48 48">
+        <svg {...common} style={icon(19)} width="19" height="19" viewBox="0 0 48 48">
           <path fill="#FFC107" d="M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 12.955 4 4 12.955 4 24s8.955 20 20 20 20-8.955 20-20c0-1.341-.138-2.65-.389-3.917z" />
           <path fill="#FF3D00" d="M6.306 14.691l6.571 4.819C14.655 15.108 18.961 12 24 12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 16.318 4 9.656 8.337 6.306 14.691z" />
           <path fill="#4CAF50" d="M24 44c5.166 0 9.86-1.977 13.409-5.192l-6.19-5.238A11.91 11.91 0 0 1 24 36c-5.202 0-9.619-3.317-11.283-7.946l-6.522 5.025C9.505 39.556 16.227 44 24 44z" />
@@ -428,13 +476,13 @@ function MethodMark({ method, text, apple }: { method: LedverySignInMethod; text
       )
     case 'apple':
       return (
-        <svg {...common} width="18" height="18" viewBox="0 0 24 24">
+        <svg {...common} style={icon(18)} width="18" height="18" viewBox="0 0 24 24">
           <path fill={apple} d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z" />
         </svg>
       )
     case 'facebook':
       return (
-        <svg {...common} width="19" height="19" viewBox="0 0 24 24">
+        <svg {...common} style={icon(19)} width="19" height="19" viewBox="0 0 24 24">
           <path fill="#1877F2" d="M24 12.073C24 5.405 18.627 0 12 0S0 5.405 0 12.073C0 18.1 4.388 23.094 10.125 24v-8.437H7.078v-3.49h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.49h-2.796V24C19.612 23.094 24 18.1 24 12.073z" />
           <path fill="#FFFFFF" d="M16.671 15.563l.532-3.49h-3.328V9.823c0-.949.465-1.874 1.956-1.874h1.513V4.996s-1.374-.235-2.686-.235c-2.741 0-4.533 1.662-4.533 4.669v2.642H7.078v3.49h3.047V24a12.1 12.1 0 0 0 3.75 0v-8.437h2.796z" />
         </svg>
@@ -449,6 +497,7 @@ function MethodMark({ method, text, apple }: { method: LedverySignInMethod; text
           fill="none"
           stroke={text}
           strokeWidth="1.8"
+          style={icon(19, text, 1.8)}
           strokeLinecap="round"
           strokeLinejoin="round"
         >
@@ -523,6 +572,8 @@ export function LedverySignInCard({
   const email = password?.email ?? typedEmail
   const setEmail = password?.onEmailChange ?? setTypedEmail
   const passwordPanel = useRef<HTMLDivElement>(null)
+  const root = useRef<HTMLDivElement>(null)
+  const [behind, setBehind] = useState<string>()
   const passwordEntry = useRef<HTMLButtonElement>(null)
   const fromContact = useRef(false)
   function openPassword(fromEmail: boolean) {
@@ -571,6 +622,10 @@ export function LedverySignInCard({
   }, [step, via])
 
   useEffect(() => {
+    setBehind(surface ? undefined : colourBehind(root.current))
+  }, [surface, theme, methods.length])
+
+  useEffect(() => {
     if (step !== 'code') return
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
@@ -601,9 +656,13 @@ export function LedverySignInCard({
   const contactLabel = emailInCard && phoneInCard ? 'Use phone or email' : emailInCard ? 'Use email' : 'Use phone'
   const onlyUsAndCanada = phoneCountries.every((option) => option.iso === 'US' || option.iso === 'CA')
 
-  const colors = THEMES[theme === 'dark' ? 'dark' : 'light']
+  const scheme = theme === 'dark' ? 'dark' : 'light'
+  const colors = THEMES[scheme]
+  // A light card on a dark page, or the other way round: "Secured by" sits on a tab of the card's own colour.
+  const tab = !surface && behind !== undefined && !suits(behind, scheme)
   const variables = {
-    '--sm-lc-surface': surface ?? colors.surface,
+    '--sm-lc-surface': surface ?? (tab ? colors.tray : behind ?? colors.surface),
+    '--sm-lc-tab': tab ? '12px 12px 0 0' : '0',
     '--sm-lc-tray': colors.tray,
     '--sm-lc-ring': colors.ring,
     '--sm-lc-border': colors.border,
@@ -874,7 +933,7 @@ export function LedverySignInCard({
       <>
         {head(password.registering ? 'Create an account with a password' : 'Sign in with a password',
           !shown.length ? null : fromContact.current && emailInCard ? 'contact' : 'start')}
-        <div ref={passwordPanel}>{password.form}</div>
+        <div ref={passwordPanel} className="sm-ledvery-card__host">{password.form}</div>
         {emailInCard && (
           <div className="sm-ledvery-card__alternate">
             <button type="button" className="sm-ledvery-card__link" disabled={disabled}
@@ -1117,7 +1176,7 @@ export function LedverySignInCard({
             if (method === 'passkey') return (
               <button key={method} type="button" className="sm-ledvery-card__button"
                 disabled={disabled || pending !== null} data-method="passkey" onClick={() => { setError(null); void onPasskey?.() }}>
-                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none"
+                <svg style={icon(20, 'currentColor', 2)} width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none"
                   stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="8" cy="8" r="4" /><path d="M1 21a7 7 0 0 1 12-5" />
                   <circle cx="18" cy="11" r="3" /><path d="M18 14v7m0-3h2m-2 3h2" />
@@ -1167,7 +1226,7 @@ export function LedverySignInCard({
   }
 
   return (
-    <div className={className ? `sm-ledvery-card ${className}` : 'sm-ledvery-card'} style={variables}>
+    <div className={className ? `sm-ledvery-card ${className}` : 'sm-ledvery-card'} style={variables} ref={root} data-look={LEDVERY_CARD_LOOK}>
       <style>{CSS}</style>
       <div className="sm-ledvery-card__tray" role="group" aria-labelledby={notchId}>
         <div className="sm-ledvery-card__notch" id={notchId}>

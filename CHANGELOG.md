@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.100
+
+- **The "Secured by Ledvery" card looks the same on every site.** A page that styles all its buttons, links, titles or fields inside a wrapper (`.page button { … }`) outranked the card's own rules: dark icons on dark buttons, a filled shape in place of the Back arrow. The page's element rules are now taken back inside the card, and the card's own rules rank above them. The application's own `password.form` keeps the page's rules for its fields and buttons; plain text in it takes the card's size and colour.
+- To restyle a part of the card on purpose, name its class and add `!important`. An existing override without it no longer applies. A `className` given to the card still sets its margin, width and display.
+- `surface` is optional in practice: when it is not given, the card takes the plain colour it sits on, so there is no white box behind "Secured by" on a coloured panel. Where the theme's text would not read on that colour (a light card on a dark page), "Secured by" sits on a rounded tab of the card's own colour. A picture, gradient or see-through background still uses white (light) or `#14161B` (dark).
+- The Ledvery logo's "e", "d" and "e" are drawn with their holes open.
+
 ## 0.1.86
 
 - Account password and email changes use the Auth service's current routes. Failed credential checks no longer trigger a refresh and retry.
