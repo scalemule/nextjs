@@ -1,14 +1,10 @@
-import { S as ServerConfig } from '../webhook-handler-DPU9T99g.js';
-export { a as ScaleMuleServer, V as VideoFailedEvent, b as VideoReadyEvent, c as VideoTranscodedEvent, d as VideoUploadedEvent, W as WebhookEvent, e as WebhookRoutesConfig, f as createServerClient, g as createWebhookHandler, h as createWebhookRoutes, p as parseWebhookEvent, r as registerVideoWebhook, i as resolveGatewayUrl, v as verifyWebhookSignature } from '../webhook-handler-DPU9T99g.js';
-import { ClientContext, ApiError } from '../index.js';
-import { S as SessionCookieOptions, a as SessionData } from '../ai-VzQ-4hdN.js';
-export { A as AiAccountResolver, b as AiRoutesConfig, K as KNOWN_ACCOUNTS_COOKIE_NAME, c as KnownAccountEntry, d as SESSION_COOKIE_NAME, e as ServiceAiClientConfig, U as USER_ID_COOKIE_NAME, f as appendKnownAccountCookie, g as clearKnownAccountsCookie, h as clearSession, i as createAiRoutes, j as createServiceAiClient, k as getKnownAccountsCookieRaw, l as getKnownAccountsFromRequest, m as getSession, n as getSessionFromRequest, o as normalizeKnownAccountsCookie, r as removeKnownAccountFromCookie, p as requireSession, w as withSession } from '../ai-VzQ-4hdN.js';
-export { L as LedveryRoutesConfig, a as LedverySessionData, S as SM_LEDVERY_ACCESS_TOKEN_COOKIE, b as SM_LEDVERY_ID_TOKEN_COOKIE, c as SM_LEDVERY_NONCE_COOKIE, d as SM_LEDVERY_PKCE_VERIFIER_COOKIE, e as SM_LEDVERY_STATE_COOKIE, f as createLedveryRoutes, g as getLedverySession } from '../ledvery-Caj1fxvW.js';
-import { L as LedverySignInMethod } from '../ledvery-methods-B6p1M7JD.js';
+import { S as ServerConfig } from '../webhook-handler-C7XK0Tjs.js';
+export { a as ScaleMuleServer, V as VideoFailedEvent, b as VideoReadyEvent, c as VideoTranscodedEvent, d as VideoUploadedEvent, W as WebhookEvent, e as WebhookRoutesConfig, f as createServerClient, g as createWebhookHandler, h as createWebhookRoutes, p as parseWebhookEvent, r as registerVideoWebhook, i as resolveGatewayUrl, v as verifyWebhookSignature } from '../webhook-handler-C7XK0Tjs.js';
+import { q as ClientContext, A as ApiError } from '../index-BOPHR50i.js';
+export { L as LedveryRoutesConfig, a as LedverySessionData, S as SM_LEDVERY_ACCESS_TOKEN_COOKIE, b as SM_LEDVERY_ID_TOKEN_COOKIE, c as SM_LEDVERY_NONCE_COOKIE, d as SM_LEDVERY_PKCE_VERIFIER_COOKIE, e as SM_LEDVERY_STATE_COOKIE, f as createLedveryRoutes, g as getLedverySession } from '../ledvery-CxPzZpxP.js';
 import { NextRequest, NextResponse } from 'next/server';
 import '@scalemule/sdk';
 import '@scalemule/money';
-import '@scalemule/ai';
 
 /**
  * Client Context Extraction Utilities (Next.js)
@@ -114,6 +110,156 @@ declare function buildClientContextHeaders(context: ClientContext | undefined): 
 declare function buildFlagContext(clientContext: Pick<ClientContext, 'ip'> | undefined, extraContext?: Record<string, unknown>): Record<string, unknown>;
 
 /**
+ * Cookie Utilities for Secure Session Management
+ *
+ * Handles HTTP-only secure cookies for authentication.
+ * Tokens are never exposed to the browser.
+ */
+declare const SESSION_COOKIE_NAME = "sm_session";
+declare const USER_ID_COOKIE_NAME = "sm_user_id";
+/**
+ * Known accounts cookie — stores display metadata (email, name, avatar) for
+ * accounts that have logged in on this device. NOT httpOnly so client JS can
+ * read it to render the account switcher UI. Contains NO tokens or secrets.
+ */
+declare const KNOWN_ACCOUNTS_COOKIE_NAME = "sm_known_accounts";
+interface SessionCookieOptions {
+    /** Isolate an embedded session in the top-level site cookie partition (CHIPS). */
+    partitioned?: boolean;
+    /** Cookie max age in seconds (default: 7 days) */
+    maxAge?: number;
+    /** Cookie domain (default: current domain) */
+    domain?: string;
+    /** Cookie path (default: '/') */
+    path?: string;
+    /** SameSite attribute (default: 'lax') */
+    sameSite?: 'strict' | 'lax' | 'none';
+    /** Whether to use secure cookies (default: true in production) */
+    secure?: boolean;
+}
+interface SessionData {
+    sessionToken: string;
+    userId: string;
+    expiresAt: Date;
+}
+/**
+ * Create a Response with session cookies set
+ *
+ * Use this after successful login to set HTTP-only cookies and return user data.
+ * The session token is stored in cookies, never sent to the browser in JSON.
+ *
+ * @example
+ * ```ts
+ * const result = await sm.auth.login({ email, password })
+ * if (result.success) {
+ *   return withSession(result.data, { user: result.data.user })
+ * }
+ * ```
+ */
+declare function withSession<T extends Record<string, unknown>>(loginResponse: {
+    session_token: string;
+    user: {
+        id: string;
+    };
+}, responseBody: T, options?: SessionCookieOptions): Response;
+/**
+ * Create a Response that clears session cookies
+ *
+ * Use this after logout to clear HTTP-only cookies.
+ *
+ * @example
+ * ```ts
+ * await sm.auth.logout(sessionToken)
+ * return clearSession({ message: 'Logged out' })
+ * ```
+ */
+declare function clearSession<T extends Record<string, unknown>>(responseBody: T, options?: SessionCookieOptions, status?: number): Response;
+/**
+ * Get session data from request cookies
+ *
+ * Use this in API routes to get the current session.
+ * Returns null if no valid session cookie exists.
+ *
+ * @example
+ * ```ts
+ * const session = await getSession()
+ * if (!session) {
+ *   return Response.json({ error: 'Not authenticated' }, { status: 401 })
+ * }
+ * const user = await sm.auth.me(session.sessionToken)
+ * ```
+ */
+declare function getSession(options?: {
+    allowBearer?: boolean;
+}): Promise<SessionData | null>;
+/**
+ * Get session from a Request object (for edge/middleware)
+ *
+ * Use this when you need to read cookies from a Request directly.
+ */
+declare function getSessionFromRequest(request: Request): SessionData | null;
+/**
+ * Known account entry stored in cookie.
+ * Contains display metadata ONLY — no tokens, no secrets.
+ */
+interface KnownAccountEntry {
+    userId: string;
+    email?: string;
+    fullName?: string;
+    avatarUrl?: string;
+    provider?: string;
+    lastActiveAt: string;
+    displayLabel?: string;
+    colorIndex?: number;
+}
+type AccountSwitcherPrivacy = 'full' | 'masked' | 'minimal';
+/**
+ * Add an account to the known accounts cookie.
+ * Called after successful login. The cookie is NOT httpOnly so client JS
+ * can read it to render the account switcher UI.
+ *
+ * Appends Set-Cookie headers to an existing Headers object.
+ */
+declare function appendKnownAccountCookie(headers: Headers, account: KnownAccountEntry, existingCookie: string | null, options?: SessionCookieOptions, privacy?: AccountSwitcherPrivacy): void;
+/**
+ * Remove a specific account from the known accounts cookie.
+ */
+declare function removeKnownAccountFromCookie(headers: Headers, userId: string, existingCookie: string | null, options?: SessionCookieOptions): void;
+/**
+ * Clear the known accounts cookie entirely.
+ */
+declare function clearKnownAccountsCookie(headers: Headers, options?: SessionCookieOptions): void;
+/**
+ * Read known accounts from a Request's cookies.
+ */
+declare function getKnownAccountsFromRequest(request: Request): KnownAccountEntry[];
+/**
+ * Read the raw known accounts cookie value from a Request.
+ */
+declare function getKnownAccountsCookieRaw(request: Request): string | null;
+/**
+ * Normalize all entries in the known accounts cookie to the given privacy level.
+ * Returns a Set-Cookie header string if any entries changed, or null if nothing changed.
+ * Used on /me requests to migrate legacy full-PII cookies to the configured privacy level.
+ */
+declare function normalizeKnownAccountsCookie(request: Request, privacy: AccountSwitcherPrivacy | undefined, options?: SessionCookieOptions): string | null;
+/**
+ * Require authentication - throws Response if not authenticated
+ *
+ * Use this at the start of protected API routes.
+ *
+ * @example
+ * ```ts
+ * export async function GET() {
+ *   const session = await requireSession()
+ *   // session is guaranteed to exist here
+ *   const files = await sm.storage.list(session.userId)
+ * }
+ * ```
+ */
+declare function requireSession(): Promise<SessionData>;
+
+/**
  * Ready-Made API Route Handlers
  *
  * Drop-in route handlers for Next.js App Router.
@@ -138,14 +284,6 @@ interface AuthRoutesConfig {
     publishableKey?: string;
     /** Public gateway used by the browser SDK, including WebSocket tickets. */
     browserGatewayUrl?: string;
-    /**
-     * Extra gateway services this application's own browser may reach through
-     * `<authProxyUrl>/client`, by the name after `/v1/` (for example
-     * `['agent-projects', 'workspaces', 'agents']`). Default: none. Name only
-     * what your pages call. A refused name (`auth`, `admin`, `internal`, ...) or
-     * a malformed one throws when the routes are created.
-     */
-    browserServices?: readonly string[];
     /** Explicit compatibility escape hatch. Cookie mode never returns session tokens. */
     sessionMode?: 'cookie' | 'bearer';
     /** Server client config (optional if using env vars) */
@@ -178,7 +316,7 @@ interface AuthRoutesConfig {
         email: string;
     }) => void | Promise<void>;
 }
-type RouteHandler$4 = (request: Request, context: {
+type RouteHandler$3 = (request: Request, context: {
     params: Promise<{
         scalemule?: string[];
     }>;
@@ -211,11 +349,11 @@ type RouteHandler$4 = (request: Request, context: {
  * - POST /api/auth/verify-email - Verify email
  */
 declare function createAuthRoutes(config?: AuthRoutesConfig): {
-    GET: RouteHandler$4;
-    POST: RouteHandler$4;
-    DELETE: RouteHandler$4;
-    PATCH: RouteHandler$4;
-    PUT: RouteHandler$4;
+    GET: RouteHandler$3;
+    POST: RouteHandler$3;
+    DELETE: RouteHandler$3;
+    PATCH: RouteHandler$3;
+    PUT: RouteHandler$3;
 };
 interface AnalyticsTrackingGateConfig {
     /** Feature flag key used to decide whether to forward analytics */
@@ -239,8 +377,6 @@ interface AnalyticsTrackingGateConfig {
     }) => Record<string, unknown>;
 }
 interface AnalyticsRoutesConfig {
-    /** Use the same explicit visitor IP boundary as authentication routes. */
-    clientContext?: ClientContextOptions;
     /** Server client config (optional if using env vars) */
     client?: Partial<ServerConfig>;
     /** Called after each event is tracked */
@@ -296,211 +432,14 @@ interface AnalyticsRoutesConfig {
  * ```
  */
 declare function createAnalyticsRoutes(config?: AnalyticsRoutesConfig): {
-    POST: RouteHandler$4;
-};
-
-/**
- * Sign-in through Ledvery for a ScaleMule application: Google, the shared
- * email account and Apple, ending in the application's own ScaleMule session.
- *
- * ```ts
- * // app/api/auth/ledvery/[action]/route.ts
- * import { createLedverySignInRoutes } from '@scalemule/nextjs/server'
- * export const dynamic = 'force-dynamic'
- * export const { GET, POST } = createLedverySignInRoutes({
- *   origin: 'https://www.example.com',
- *   clientId: 'example-web',
- * })
- * ```
- *
- * The application's server asks ScaleMule Auth (with its `SCALEMULE_API_KEY`)
- * for the authorization address, sends the person to Ledvery, and gives the
- * returned code back to Auth, which answers the session. The application
- * holds no Ledvery secret.
- *
- * - `GET  <basePath>/start?provider=google&next=/path` begins a sign-in.
- *   `provider` is `google`, `apple` or `email` by default (see `providers`);
- *   any other unconfigured name, including `facebook`, returns the person with `unavailable`.
- * - `GET  <basePath>/callback` is where Ledvery returns the person.
- * - `POST <basePath>/link` connects an account the person made here before,
- *   after Auth answered `LINK_REQUIRED`: JSON `{ password, mfa_code?,
- *   challenge_code?, challenge_token? }`. The page at `signInPath` shows that
- *   step when it is opened with `?link=1`.
- * - Sign-in inside the card, without leaving the site (when ScaleMule staff
- *   turned it on for the application; see `getLedveryNativeSignIn`), all JSON
- *   from a page of this application:
- *   - `POST <basePath>/email-start` `{ email }` emails a six-digit code;
- *   - `POST <basePath>/email-finish` `{ email, code, attempt_id, next? }`
- *     signs in, making the account the first time;
- *   - `POST <basePath>/phone-start` `{ phone }` texts a code (only to the
- *     countries the application texts);
- *   - `POST <basePath>/phone-finish` `{ phone, code, attempt_id, next? }`;
- *   - `POST <basePath>/phone-number` `{ phone }` keeps a phone number with the
- *     signed-in person's account, unconfirmed (nobody is texted).
- *   A finish answers `{ success: true, data: { next, is_new_user } }` with
- *   the session in cookies, or `{ success: false, error: { code, message? } }`.
- *   `LINK_REQUIRED` also carries `data.redirect`, the connect step.
- *
- * A failure returns the person to `signInPath?error=<code>&next=<path>` with
- * one of: `unavailable`, `expired`, `cancelled`, `denied`, `mfa_required`.
- */
-
-/** A way to sign in at Ledvery. */
-type LedveryUpstream = 'google' | 'scalemule_consumer' | 'apple_web' | 'facebook';
-type LedverySignInErrorCode = 'unavailable' | 'expired' | 'cancelled' | 'denied' | 'mfa_required';
-interface LedverySignInResult {
-    userId: string;
-    /** The sign-in made this account. */
-    isNewUser: boolean;
-    /** The sign-in connected Ledvery to an account that existed. */
-    isNewLink: boolean;
-    /** The button the person used (a key of `providers`); absent after a link step. */
-    provider?: string;
-}
-interface LedverySignInRoutesConfig {
-    /** The application's public origin, for example `https://www.example.com`. */
-    origin: string;
-    /** The application's Ledvery client id. An authorization address for any other client is refused. */
-    clientId: string;
-    /**
-     * Buttons the application offers: its own name for each, and the Ledvery
-     * upstream behind it. Default
-     * `{ google: 'google', apple: 'apple_web', email: 'scalemule_consumer' }`,
-     * the names `LedverySignInCard` uses. To opt in, include `facebook: 'facebook'` once the issuer enables it.
-     */
-    providers?: Record<string, LedveryUpstream>;
-    /** Use the standard enabled provider names, including Facebook, for LedveryAppCard. */
-    discoverMethods?: boolean;
-    /** Where these routes are mounted. Default `/api/auth/ledvery`. */
-    basePath?: string;
-    /** The sign-in page: failures and the connect step return here. Default `/sign-in`. */
-    signInPath?: string;
-    /** Exact same-origin path already registered for this client. */
-    callbackPath?: string;
-    /** Optional page for confirmed account-link challenges. Defaults to signInPath. */
-    linkPath?: string;
-    /** Where a person lands when `next` is missing or unsafe. Default `/`. */
-    defaultReturn?: string;
-    /** The application's own rule for `next`. Default: same-origin paths only. */
-    returnTo?: (value: string | null | undefined) => string;
-    /** Ledvery's origin. Default `SCALEMULE_LEDVERY_ISSUER`, else `https://api.ledvery.com`. */
-    issuer?: string;
-    /** Server client settings (optional when the environment variables are set). */
-    client?: Partial<ServerConfig>;
-    /** Session cookie options: pass the same ones `createAuthRoutes` gets. */
-    cookies?: SessionCookieOptions;
-    /** Network boundary used to attest the browser address, as in `createAuthRoutes`. */
-    clientContext?: ClientContextOptions;
-    /** An email-backed account can use an enrolled number without creating a new phone-only identity. */
-    enrolledPhoneOnly?: boolean;
-    /** Server-only continuation. Keep the pending challenge out of response JSON. */
-    onMfaRequired?: (message: string, via: 'phone' | 'email') => Response;
-    /**
-     * Called after the session is set. A failure here never undoes the sign-in.
-     * It may return cookies of the application's own (whole `Set-Cookie`
-     * values) to send with the answer, for example a note for its analytics
-     * that an account was just made. Session cookies are not accepted here.
-     */
-    onSignedIn?: (result: LedverySignInResult, request: Request) => void | {
-        cookies?: string[];
-    } | Promise<void | {
-        cookies?: string[];
-    }>;
-}
-type RouteHandler$3 = (request: Request, context: {
-    params: Promise<{
-        action?: string;
-    }>;
-}) => Promise<Response>;
-/**
- * Whether this browser is on the connect step, so the sign-in page shows it
- * for `?link=1`. Pass `await cookies()` from `next/headers`.
- */
-declare function ledveryLinkPending(cookieStore: {
-    has(name: string): boolean;
-}): boolean;
-declare function createLedverySignInRoutes(config: LedverySignInRoutesConfig): {
-    GET: RouteHandler$3;
     POST: RouteHandler$3;
 };
 
 /**
- * Which sign-in methods Ledvery offers for an application's client, for the
- * "Secured by Ledvery" card:
- *
- * ```tsx
- * // app/sign-in/page.tsx (a server component)
- * import { getLedverySignInMethods } from '@scalemule/nextjs/server'
- *
- * const methods = await getLedverySignInMethods({ clientId: 'example-web' })
- * return <SignInPage methods={methods} />   // renders <LedverySignInCard methods={methods} />
- * ```
- *
- * It reads Ledvery's public `GET /clients/<clientId>/sign-in-methods`, keeps
- * the answer for 30 seconds per client, and never fails the page: when
- * Ledvery does not answer in 1.5 seconds, answers an error or something
- * unreadable, it returns Google and email.
- */
-
-interface LedverySignInMethodsOptions {
-    /** The application's Ledvery client id. */
-    clientId: string;
-    /** Ledvery's origin. Default `SCALEMULE_LEDVERY_ISSUER`, else `https://api.ledvery.com`. */
-    issuer?: string;
-}
-/** What the card shows when Ledvery cannot say. */
-declare const LEDVERY_FALLBACK_SIGN_IN_METHODS: readonly LedverySignInMethod[];
-/**
- * The sign-in methods Ledvery offers for `clientId`, in the card's order
- * (Google, Apple, Facebook, email; unknown names left out). Never throws.
- */
-declare function getLedverySignInMethods(options: LedverySignInMethodsOptions): Promise<LedverySignInMethod[]>;
-
-/**
- * What the "Secured by Ledvery" card may offer inside itself, without sending
- * the person to another site: emailed codes, and texted codes for which
- * countries. ScaleMule staff switch these per application.
- *
- * ```tsx
- * // app/sign-in/page.tsx (a server component)
- * import { getLedverySignInMethods, getLedveryNativeSignIn } from '@scalemule/nextjs/server'
- *
- * const [methods, inCard] = await Promise.all([
- *   getLedverySignInMethods({ clientId: 'example-web' }),
- *   getLedveryNativeSignIn(),
- * ])
- * return <SignInPage methods={methods} inCard={inCard} />  // <LedverySignInCard methods={methods} inCard={inCard} />
- * ```
- *
- * It reads ScaleMule Auth's `GET /v1/auth/oauth/ledvery/native-sign-in` with
- * the application's `SCALEMULE_API_KEY`, keeps the answer for 30 seconds, and
- * never fails the page: when Auth does not answer in 1.5 seconds or answers
- * something else, it says nothing is offered, and the card's email button
- * goes to Ledvery's page as before.
- */
-
-interface LedveryNativeSignIn {
-    /** Emailed six-digit codes inside the card. */
-    email: boolean;
-    /** Texted six-digit codes inside the card. */
-    phone: boolean;
-    /** Country calling codes the application texts; `['1']` is the United States and Canada. */
-    phoneCountryCodes: string[];
-}
-interface LedveryNativeSignInOptions {
-    /** Server client settings (optional when the environment variables are set). */
-    client?: Partial<ServerConfig>;
-}
-/** What the card offers when Auth cannot say: nothing inside the card. */
-declare const LEDVERY_NATIVE_SIGN_IN_OFF: Readonly<LedveryNativeSignIn>;
-/** What the card may offer inside itself for this application. Never throws. */
-declare function getLedveryNativeSignIn(options?: LedveryNativeSignInOptions): Promise<LedveryNativeSignIn>;
-
-/**
  * Push Notification Proxy Routes
  *
- * Drop-in route handlers for Next.js App Router that proxy the browser push
- * hook (`usePushNotifications`) to the ScaleMule gateway.
+ * Drop-in route handlers for Next.js App Router that proxy push notification
+ * requests to the ScaleMule gateway. Follows the same pattern as createAuthRoutes().
  *
  * @example
  * ```ts
@@ -510,65 +449,22 @@ declare function getLedveryNativeSignIn(options?: LedveryNativeSignInOptions): P
  * export const { GET, POST, PUT, DELETE } = createPushRoutes({
  *   apiKey: process.env.SCALEMULE_API_KEY!,
  *   gatewayUrl: process.env.SCALEMULE_API_URL!,
- *   // Needed only for push sign-up before sign-in (anonymous tokens):
- *   publishableKey: process.env.NEXT_PUBLIC_SCALEMULE_PUBLISHABLE_KEY,
  * })
  * ```
- *
- * Rules (since 0.1.73):
- *  - Only these operations are proxied; anything else is a 404 and is never
- *    forwarded. The upstream path is built from the validated route, never
- *    from the browser URL:
- *      GET    settings/me                       (anonymous allowed)
- *      POST   register                          (anonymous allowed)
- *      DELETE tokens/by-id/{id}                 (anonymous allowed)
- *      PUT    tokens/by-id/{id}/user            (session required)
- *      DELETE tokens/by-id/{id}/user            (session required)
- *      PUT    tokens/by-id/{id}/notifications   (session required)
- *      GET    preferences, PUT preferences      (session required)
- *  - Sending, broadcasts, topics, campaigns, routing and settings writes are
- *    app-level operations: call them from your own server code, never
- *    through this browser-facing route.
- *  - The secret `apiKey` is sent only together with the signed-in user's
- *    session. Signed-out requests to the anonymous operations use the
- *    publishable key (`publishableKey` or
- *    `NEXT_PUBLIC_SCALEMULE_PUBLISHABLE_KEY`); without one they get 401.
- *  - POST/PUT/DELETE must be same-origin (Fetch Metadata / Origin) and pass
- *    the double-submit CSRF check (`x-csrf-token` header equals the
- *    `sm_csrf` cookie).
  */
 interface PushRoutesConfig {
-    /** Server-side secret API key. Sent only with a signed-in user's session. */
+    /** Server-side secret API key */
     apiKey: string;
     /** Gateway URL (e.g., https://api.scalemule.com) */
     gatewayUrl: string;
-    /**
-     * Publishable key (`sm_pb_…`) used for signed-out push sign-up (settings,
-     * register, unregister). Defaults to `NEXT_PUBLIC_SCALEMULE_PUBLISHABLE_KEY`.
-     * Without one, signed-out requests are refused with 401.
-     */
-    publishableKey?: string;
     /** Enable CSRF validation on POST/PUT/DELETE (default: true) */
     csrf?: boolean;
-    /** Custom fetch (tests). Defaults to `globalThis.fetch`. */
-    fetch?: typeof fetch;
 }
 type RouteHandler$2 = (request: Request, context: {
     params: Promise<{
         action?: string[];
     }>;
 }) => Promise<Response>;
-interface PushTarget {
-    /** Upstream path below `/v1/communication/push/`, already encoded. */
-    path: string;
-    /** Whether a signed-out caller may use this operation. */
-    anonymous: boolean;
-}
-/**
- * Allow-list of proxied push operations. Returns null for anything else.
- * Exported for tests and for apps that want to share the same rules.
- */
-declare function resolvePushTarget(method: string, segments: unknown): PushTarget | null;
 declare function createPushRoutes(config: PushRoutesConfig): {
     GET: RouteHandler$2;
     POST: RouteHandler$2;
@@ -577,46 +473,14 @@ declare function createPushRoutes(config: PushRoutesConfig): {
 };
 
 /**
- * Path-safety helpers for server routes that build gateway URLs.
- *
- * Next.js decodes each dynamic route segment once, so a request for
- * `/api/push/..%2F..%2Fvault%2Fsecrets` reaches the handler as the segment
- * `../../vault/secrets`. Joined into an upstream URL, `fetch()` resolves the
- * dot segments and the request leaves the intended service. Any handler that
- * sends a server credential must therefore:
- *
- *  1. allow-list the exact upstream operations it proxies,
- *  2. validate every caller-supplied segment with `isSafePathSegment`, and
- *  3. `encodeURIComponent` each segment it places in the upstream path.
- */
-/**
- * Whether a decoded route segment is safe to place in an upstream path.
- *
- * Rejects: non-strings, empty, `.`, `..`, `/`, `\`, any `%` (an encoded or
- * double-encoded slash, backslash or dot that survived Next's single decode),
- * `?` and `#` (which would end the path), control characters, and segments
- * longer than 256 characters.
- */
-declare function isSafePathSegment(segment: unknown): segment is string;
-/** Validate then `encodeURIComponent` one segment. Throws on unsafe input. */
-declare function encodePathSegment(segment: unknown, name?: string): string;
-/**
- * Whether a request path (before any `?`) contains a dot segment the URL
- * parser would resolve: `.`/`..` or their percent-encoded forms (`%2e`,
- * `.%2e`, `%2e.`, `%2e%2e`, case-insensitive), a backslash, an encoded
- * backslash or a control character.
- */
-declare function hasUnsafePathSyntax(path: string): boolean;
-
-/**
  * Notification Proxy Routes
  *
- * Drop-in route handlers for Next.js App Router that proxy the signed-in
- * user's in-app notifications to the ScaleMule gateway.
+ * Drop-in route handlers for Next.js App Router that proxy notification
+ * requests to the ScaleMule gateway. Follows the same pattern as createPushRoutes().
  *
  * @example
  * ```ts
- * // app/api/notifications/[[...action]]/route.ts
+ * // app/api/notifications/[...action]/route.ts
  * import { createNotificationRoutes } from '@scalemule/nextjs/server'
  *
  * export const { GET, PATCH, DELETE } = createNotificationRoutes({
@@ -624,37 +488,18 @@ declare function hasUnsafePathSyntax(path: string): boolean;
  *   gatewayUrl: process.env.SCALEMULE_API_URL!,
  * })
  * ```
- *
- * Rules (since 0.1.73):
- *  - A signed-in session is required for every request; nothing is
- *    forwarded without one. The secret key is only ever sent together with
- *    the user's session, which the gateway validates.
- *  - Only these operations are proxied; anything else is a 404:
- *      GET    (empty path)        list (query: unread_only, kind, since, limit, cursor)
- *      GET    unread-count
- *      PATCH  {id}/read
- *      PATCH  read-all
- *      DELETE {id}
- *  - PATCH/DELETE must be same-origin (Fetch Metadata / Origin).
  */
 interface NotificationRoutesConfig {
-    /** Server-side secret API key. Sent only with a signed-in user's session. */
+    /** Server-side secret API key */
     apiKey: string;
     /** Gateway URL (e.g., https://api.scalemule.com) */
     gatewayUrl: string;
-    /** Custom fetch (tests). Defaults to `globalThis.fetch`. */
-    fetch?: typeof fetch;
 }
 type RouteHandler$1 = (request: Request, context: {
     params: Promise<{
         action?: string[];
     }>;
 }) => Promise<Response>;
-/**
- * Allow-list of proxied notification operations. Returns the encoded
- * upstream path below `/v1/notifications` ('' for the list) or null.
- */
-declare function resolveNotificationTarget(method: string, segments: unknown): string | null;
 declare function createNotificationRoutes(config: NotificationRoutesConfig): {
     GET: RouteHandler$1;
     PATCH: RouteHandler$1;
@@ -938,6 +783,21 @@ interface AuthMiddlewareConfig {
     /** Custom handler for unauthorized requests */
     onUnauthorized?: (request: NextRequest) => NextResponse;
 }
+/**
+ * Create authentication middleware for Next.js
+ *
+ * @example
+ * ```ts
+ * // middleware.ts
+ * import { createAuthMiddleware } from '@scalemule/nextjs/server'
+ *
+ * export default createAuthMiddleware({
+ *   protectedRoutes: ['/dashboard/*', '/api/user/*'],
+ *   publicRoutes: ['/login', '/register', '/api/auth/*'],
+ *   redirectTo: '/login',
+ * })
+ * ```
+ */
 declare function createAuthMiddleware(config?: AuthMiddlewareConfig): (request: NextRequest) => Promise<NextResponse>;
 /**
  * Simple authentication check middleware (no validation, just cookie presence)
@@ -983,7 +843,16 @@ declare function generateCSRFToken(): string;
  * Call this on page loads or when user logs in.
  */
 declare function withCSRFToken(response: NextResponse, token?: string): NextResponse;
-declare function validateCSRFToken(request: NextRequest | Request): string | undefined;
+/**
+ * Validate CSRF token from request.
+ * Returns error message if invalid, undefined if valid.
+ *
+ * Checks that:
+ * 1. CSRF cookie exists
+ * 2. CSRF header or body field exists
+ * 3. Values match
+ */
+declare function validateCSRFToken(request: NextRequest): string | undefined;
 /**
  * Validate CSRF token (async version that can read from body)
  */
@@ -1365,7 +1234,7 @@ interface SafeRedirectOptions {
  *
  * Rejects everything else, including:
  *   - schema-relative URLs (`//evil.example`)
- *   - anything with a backslash or a control character (tab, line break)
+ *   - backslash-prefixed paths
  *   - `javascript:`, `data:`, `mailto:`, `vbscript:` etc.
  *   - bare hostnames (`example.com/path`)
  *   - malformed URLs
@@ -1494,5 +1363,4 @@ declare const DEFAULT_PERMISSIONS_POLICY: PermissionsPolicyMap;
  */
 declare function buildSecurityHeaders(opts?: BuildSecurityHeadersOptions): SecurityHeaderEntry[];
 
-export { CSRF_COOKIE_NAME, CSRF_HEADER_NAME, DEFAULT_PERMISSIONS_POLICY, LEDVERY_FALLBACK_SIGN_IN_METHODS, LEDVERY_NATIVE_SIGN_IN_OFF, LedverySignInMethod, OAUTH_STATE_COOKIE_NAME, ScaleMuleError, ServerConfig, SessionCookieOptions, SessionData, apiHandler, buildClientContextHeaders, buildFlagContext, buildSecurityHeaders, clearOAuthState, configureBundles, configureSecrets, createAnalyticsRoutes, createAuthMiddleware, createAuthRoutes, createLedverySignInRoutes, createNewsletterRoutes, createNotificationRoutes, createPushRoutes, encodePathSegment, errorCodeToStatus, extractClientContext, extractClientContextFromReq, generateCSRFToken, getAppSecret, getAppSecretOrDefault, getBootstrapFlags, getBundle, getCSRFToken, getLedveryNativeSignIn, getLedverySignInMethods, getMySqlBundle, getOAuthBundle, getPostgresBundle, getRedisBundle, getS3Bundle, getSmtpBundle, hasUnsafePathSyntax, invalidateBundleCache, invalidateSecretCache, isSafePathSegment, isSafeRedirect, ledveryLinkPending, newsletterRoute, prefetchBundles, prefetchSecrets, requireAppSecret, requireBundle, resolveNotificationTarget, resolvePushTarget, setOAuthState, unwrap, validateCSRFToken, validateCSRFTokenAsync, validateOAuthState, validateOAuthStateAsync, validateSafeRedirect, withAuth, withCSRFProtection, withCSRFToken };
-export type { AnalyticsRoutesConfig, AnalyticsTrackingGateConfig, AuthMiddlewareConfig, AuthRoutesConfig, BuildSecurityHeadersOptions, HandlerContext, HandlerOptions, LedveryNativeSignIn, LedveryNativeSignInOptions, LedverySignInErrorCode, LedverySignInMethodsOptions, LedverySignInResult, LedverySignInRoutesConfig, LedveryUpstream, MySqlBundle, NewsletterRoutesConfig, NotificationRoutesConfig, OAuthBundle, PermissionsPolicyMap, PermissionsPolicyValue, PostgresBundle, PushRoutesConfig, PushTarget, RedisBundle, S3Bundle, SafeRedirectOptions, SecurityHeaderEntry, SmtpBundle };
+export { type AnalyticsRoutesConfig, type AnalyticsTrackingGateConfig, type AuthMiddlewareConfig, type AuthRoutesConfig, type BuildSecurityHeadersOptions, CSRF_COOKIE_NAME, CSRF_HEADER_NAME, DEFAULT_PERMISSIONS_POLICY, type HandlerContext, type HandlerOptions, KNOWN_ACCOUNTS_COOKIE_NAME, type KnownAccountEntry, type MySqlBundle, type NewsletterRoutesConfig, type NotificationRoutesConfig, OAUTH_STATE_COOKIE_NAME, type OAuthBundle, type PermissionsPolicyMap, type PermissionsPolicyValue, type PostgresBundle, type PushRoutesConfig, type RedisBundle, type S3Bundle, SESSION_COOKIE_NAME, type SafeRedirectOptions, ScaleMuleError, type SecurityHeaderEntry, ServerConfig, type SessionCookieOptions, type SessionData, type SmtpBundle, USER_ID_COOKIE_NAME, apiHandler, appendKnownAccountCookie, buildClientContextHeaders, buildFlagContext, buildSecurityHeaders, clearKnownAccountsCookie, clearOAuthState, clearSession, configureBundles, configureSecrets, createAnalyticsRoutes, createAuthMiddleware, createAuthRoutes, createNewsletterRoutes, createNotificationRoutes, createPushRoutes, errorCodeToStatus, extractClientContext, extractClientContextFromReq, generateCSRFToken, getAppSecret, getAppSecretOrDefault, getBootstrapFlags, getBundle, getCSRFToken, getKnownAccountsCookieRaw, getKnownAccountsFromRequest, getMySqlBundle, getOAuthBundle, getPostgresBundle, getRedisBundle, getS3Bundle, getSession, getSessionFromRequest, getSmtpBundle, invalidateBundleCache, invalidateSecretCache, isSafeRedirect, newsletterRoute, normalizeKnownAccountsCookie, prefetchBundles, prefetchSecrets, removeKnownAccountFromCookie, requireAppSecret, requireBundle, requireSession, setOAuthState, unwrap, validateCSRFToken, validateCSRFTokenAsync, validateOAuthState, validateOAuthStateAsync, validateSafeRedirect, withAuth, withCSRFProtection, withCSRFToken, withSession };

@@ -6,11 +6,8 @@ import { MoneyClient } from '@scalemule/money';
 export { MoneyClient, MoneyClientConfig, createMoneyClient } from '@scalemule/money';
 import { ScaleMuleClient } from './client.js';
 export { ClientConfig, RequestOptions, createClient } from './client.js';
-import { S as ScaleMuleConfig, U as User, L as LoginResponse, A as ApiError$1, a as UseAuthReturn, b as UseBillingReturn, c as ListFilesParams, d as UseContentReturn, e as UseUserReturn, f as UseAnalyticsOptions, g as UseAnalyticsReturn } from './index-Covg4xfd.js';
-export { h as AccountBalance, i as AnalyticsEvent, j as ApiResponse, k as AuthLoginResponse, B as BatchTrackRequest, l as BillingPayment, m as BillingPayout, n as BillingRefund, o as BillingTransaction, C as ChangeEmailRequest, p as ChangePasswordRequest, q as ClientContext, r as ConnectedAccount, s as CookieLoginResponse, t as CookieOAuthCallbackResponse, D as DeviceFingerprint, u as DeviceInfo, E as EnhancedAnalyticsEvent, F as ForgotPasswordRequest, K as KnownAccountInfo, v as LinkedAccount, w as ListFilesResponse, x as LoginDeviceInfo, y as LoginRequest, z as LoginResponseWithMFA, G as LoginRiskInfo, M as MFAChallengeResponse, H as MFAMethod, I as MFASMSSetupResponse, J as MFASetupRequest, N as MFAStatus, O as MFATOTPSetupResponse, P as MFAVerifyRequest, Q as OAuthCallbackRequest, R as OAuthCallbackResponse, T as OAuthConfig, V as OAuthProvider, W as OAuthStartResponse, X as PageViewData, Y as PayoutSchedule, Z as PhoneLoginRequest, _ as PhoneSendCodeRequest, $ as PhoneVerifyRequest, a0 as Profile, a1 as ProxyBearerLoginResponse, a2 as RefreshResponse, a3 as RegisterRequest, a4 as ResetPasswordRequest, a5 as ScaleMuleApiError, a6 as ScaleMuleEnvironment, a7 as Session, a8 as SignedUploadCompleteRequest, a9 as SignedUploadRequest, aa as SignedUploadResponse, ab as SignedUploadUrl, ac as StorageAdapter, ad as StorageFile, ae as TrackEventResponse, af as TransactionSummary, ag as UTMParams, ah as UpdateProfileRequest, ai as UploadOptions, aj as UploadResponse, ak as VerifyEmailRequest } from './index-Covg4xfd.js';
-import { L as LedverySignInMethod } from './ledvery-methods-B6p1M7JD.js';
-export { a as LEDVERY_SIGN_IN_METHODS } from './ledvery-methods-B6p1M7JD.js';
-export { ledveryArrival } from './ledvery-arrival.js';
+import { S as ScaleMuleConfig, U as User, L as LoginResponse, A as ApiError$1, a as UseAuthReturn, b as UseBillingReturn, c as ListFilesParams, d as UseContentReturn, e as UseUserReturn, f as UseAnalyticsOptions, g as UseAnalyticsReturn } from './index-BOPHR50i.js';
+export { h as AccountBalance, i as AnalyticsEvent, j as ApiResponse, k as AuthLoginResponse, B as BatchTrackRequest, l as BillingPayment, m as BillingPayout, n as BillingRefund, o as BillingTransaction, C as ChangeEmailRequest, p as ChangePasswordRequest, q as ClientContext, r as ConnectedAccount, s as CookieLoginResponse, t as CookieOAuthCallbackResponse, D as DeviceFingerprint, u as DeviceInfo, E as EnhancedAnalyticsEvent, F as ForgotPasswordRequest, K as KnownAccountInfo, v as LinkedAccount, w as ListFilesResponse, x as LoginDeviceInfo, y as LoginRequest, z as LoginResponseWithMFA, G as LoginRiskInfo, M as MFAChallengeResponse, H as MFAMethod, I as MFASMSSetupResponse, J as MFASetupRequest, N as MFAStatus, O as MFATOTPSetupResponse, P as MFAVerifyRequest, Q as OAuthCallbackRequest, R as OAuthCallbackResponse, T as OAuthConfig, V as OAuthProvider, W as OAuthStartResponse, X as PageViewData, Y as PayoutSchedule, Z as PhoneLoginRequest, _ as PhoneSendCodeRequest, $ as PhoneVerifyRequest, a0 as Profile, a1 as ProxyBearerLoginResponse, a2 as RefreshResponse, a3 as RegisterRequest, a4 as ResetPasswordRequest, a5 as ScaleMuleApiError, a6 as ScaleMuleEnvironment, a7 as Session, a8 as SignedUploadCompleteRequest, a9 as SignedUploadRequest, aa as SignedUploadResponse, ab as SignedUploadUrl, ac as StorageAdapter, ad as StorageFile, ae as TrackEventResponse, af as TransactionSummary, ag as UTMParams, ah as UpdateProfileRequest, ai as UploadOptions, aj as UploadResponse, ak as VerifyEmailRequest } from './index-BOPHR50i.js';
 
 /**
  * Tri-state file visibility — `'private' | 'app_public' | 'anonymous_visible'`.
@@ -363,73 +360,6 @@ declare function useScaleMule(): ScaleMuleContextValue;
 declare function useScaleMuleClient(): ScaleMuleClient;
 declare function useMoneyClient(): MoneyClient;
 
-interface LedverySignInStartOptions {
-    /** Where the person lands after signing in (a path on this site). */
-    next?: string;
-    /** Where `createLedverySignInRoutes` is mounted. Default `/api/auth/ledvery`. */
-    basePath?: string;
-}
-/**
- * The address that begins a Ledvery sign-in with one of the application's
- * buttons (`provider` is a key of `providers` in `createLedverySignInRoutes`).
- * It carries the visitor id, so an account made by this sign-in is credited to
- * the visit that led to it.
- */
-declare function ledverySignInUrl(provider: string, options?: LedverySignInStartOptions): Promise<string>;
-/** Send the browser to Ledvery to sign in with one of the application's buttons. */
-declare function startLedverySignIn(provider: string, options?: LedverySignInStartOptions): Promise<void>;
-/** What the person typed on the connect step (`?link=1` on the sign-in page). */
-interface LedveryLinkInput {
-    /** The password of the account they already have in this application. */
-    password: string;
-    /** The 6-digit code ScaleMule emailed, after a `code_required` answer. */
-    emailCode?: string;
-    /** The `emailCodeToken` of that `code_required` answer. */
-    emailCodeToken?: string;
-    /** An authenticator or backup code, after an `mfa_required` answer. */
-    mfaCode?: string;
-}
-type LedveryLinkOutcome = 
-/** Connected and signed in: load `next` in full. */
-{
-    status: 'signed_in';
-    next: string;
-}
-/** ScaleMule emailed a code: ask for it and send again with `emailCodeToken`. */
- | {
-    status: 'code_required';
-    emailCodeToken: string;
-}
-/** The account has a second step: ask for its code and send again. */
- | {
-    status: 'mfa_required';
-}
-/** Wrong password or code. */
- | {
-    status: 'refused';
-}
-/** The connect step ended: start the sign-in again. */
- | {
-    status: 'expired';
-}
-/** Someone signed in here in another tab: load the page again. */
- | {
-    status: 'account_changed';
-}
-/** Too many tries: wait before trying again. */
- | {
-    status: 'rate_limited';
-}
-/** ScaleMule or the network could not be reached. */
- | {
-    status: 'unavailable';
-};
-/**
- * Finish the connect step of a Ledvery sign-in: the person proves the account
- * they already have here is theirs, and from then on signs in through Ledvery.
- * Never throws; the answer says what to show.
- */
-declare function connectLedveryAccount(input: LedveryLinkInput, options?: Pick<LedverySignInStartOptions, 'basePath'>): Promise<LedveryLinkOutcome>;
 declare function useAuth(): UseAuthReturn;
 
 /**
@@ -1191,93 +1121,6 @@ interface VoteButtonProps {
 }
 declare function VoteButton({ targetType, targetId, initialState, layout, size, onSignInRequired, onError, classNames, upLabel, downLabel, }: VoteButtonProps): react_jsx_runtime.JSX.Element;
 
-/** What the card may offer inside itself (`getLedveryNativeSignIn()`). */
-interface LedveryInCardSignIn {
-    email: boolean;
-    phone: boolean;
-    /** Country calling codes the application texts; `['1']` is the United States and Canada. */
-    phoneCountryCodes: readonly string[];
-}
-interface LedverySignInCardProps {
-    /** The methods to show. Campaigns can promote an enabled method. Unknown names are ignored. */
-    methods: readonly LedverySignInMethod[];
-    /**
-     * Sign-in inside the card, from `getLedveryNativeSignIn()`. Needs `email`
-     * among `methods` (the shared account Ledvery keeps). Default: none, and
-     * the email button opens Ledvery's page.
-     */
-    inCard?: LedveryInCardSignIn;
-    /** Existing app credentials. Only the app handles the password. Share the email value when changing methods. */
-    password?: {
-        form: ReactNode;
-        email: string;
-        onEmailChange: (email: string) => void;
-        onOpen?: () => void;
-        registering?: boolean;
-    };
-    /** Use fixed ordering without reading or writing presentation preferences. */
-    adaptive?: boolean;
-    /**
-     * Optional ordering hint from Auth for the current recovery challenge.
-     * By default this controls order only. The badge uses browser history.
-     */
-    recoveryMethod?: LedverySignInMethod;
-    /**
-     * Opt in when Auth derived recoveryMethod from the account’s most recent
-     * successful sign-in. Never use for an ad source or a sign-in attempt.
-     * Overrides the browser badge for this challenge only, without saving it.
-     */
-    recoveryMethodIsLastUsed?: boolean;
-    /** Opt in only after the server confirms WebAuthn for the current origin. */
-    onPasskey?: () => void | Promise<void>;
-    /** Displayed on the phone tab for applications using enrolled numbers only. */
-    phoneHint?: string;
-    /** The application's name, for the line under the buttons. */
-    appName?: string;
-    /** Which tab "Use phone or email" opens on. Default: Phone in the United States and Canada (by time zone), else Email. */
-    defaultContact?: 'phone' | 'email';
-    /** After a new account is made with an email address, offer to add a phone number (kept unconfirmed). Default `true`. */
-    offerPhoneNumber?: boolean;
-    /** Ask for a display name after the first code sign-in, in place of the optional phone prompt. */
-    offerName?: boolean;
-    /** Default `light`. */
-    theme?: 'light' | 'dark';
-    /** The colour behind the card. Ledvery's name sits on the card's top edge over this colour. Default: the plain colour found behind the card; the card's own colour, as a tab, where the theme's text would not read on it; else white (light) or `#14161B` (dark). */
-    surface?: string;
-    /** Where the person lands after signing in (a path on this site). Default: the current page. */
-    next?: string;
-    /** Where `createLedverySignInRoutes` is mounted. Default `/api/auth/ledvery`. */
-    basePath?: string;
-    /**
-     * The address each link button opens. Default
-     * `<basePath>/start?provider=<method>&next=<next>`. The card adds the
-     * visitor id to a same-site address when the person picks a button.
-     */
-    startHref?: (method: LedverySignInMethod) => string;
-    /**
-     * Runs when the person picks a method, before the browser leaves or the
-     * card asks for an address or number (`email` for "Use phone or email"):
-     * for analytics or saving what the page knows. Return `false` (or throw) to
-     * stay; the buttons then work again.
-     */
-    onSelect?: (method: LedverySignInMethod) => void | boolean | Promise<void | boolean>;
-    /** Let the host show recovery choices only on the method picker. No contact or credential data. */
-    onStepChange?: (step: Step) => void;
-    /** Turns every button off, for example while another form on the page is sending. */
-    disabled?: boolean;
-    /**
-     * The line under the buttons. Default: that the application uses Ledvery to
-     * keep sign-in secure, and which of Facebook, Google and Apple will ask the
-     * person to continue to Ledvery. Pass `null` for none.
-     */
-    footnote?: ReactNode;
-    className?: string;
-}
-type Step = 'name' | 'password' | 'start' | 'contact' | 'code' | 'phone-number';
-/** Mount once in the app layout so a campaign survives the trip to sign-in. */
-declare function LedveryArrival(): null;
-declare function LedverySignInCard({ methods, inCard, password, appName, defaultContact, adaptive, recoveryMethod, recoveryMethodIsLastUsed, onPasskey, phoneHint, offerPhoneNumber, offerName, theme, surface, next, basePath, startHref, onSelect, onStepChange, disabled, footnote, className, }: LedverySignInCardProps): react_jsx_runtime.JSX.Element | null;
-
 type HoneypotFieldName = 'website' | 'company' | 'publication_code' | 'hp_field';
 interface RegisterHoneypotProps {
     /**
@@ -1508,25 +1351,4 @@ declare function createSafeLogger(prefix: string): {
     error: (message: string, data?: unknown) => void;
 };
 
-type Social = Exclude<LedverySignInMethod, 'email'>;
-/** Call once on landing, before client-side navigation can remove acquisition tags. */
-declare function captureLedveryArrival(): Social | undefined;
-/** Forget only this site's presentation choices, for example on a shared device. */
-declare function forgetLedveryPreferences(): void;
-
-/** Client components with no server component parent can discover their own configured routes. */
-type LedveryAppCardProps = Omit<LedverySignInCardProps, 'methods' | 'inCard'> & {
-    /** Restrict embedded environments, for example an app webview, to code sign-in. */
-    contactOnly?: boolean;
-};
-declare function LedveryAppCard({ basePath, contactOnly, ...props }: LedveryAppCardProps): react_jsx_runtime.JSX.Element;
-
-/** Render only when ledveryLinkPending(await cookies()) confirms an HTTP-only challenge. */
-declare function LedveryLinkCard({ appName, basePath, back }: {
-    appName: string;
-    basePath?: string;
-    back: string;
-}): react_jsx_runtime.JSX.Element;
-
-export { ApiError$1 as ApiError, FeedbackWidget, LedveryAppCard, LedveryArrival, LedveryLinkCard, LedverySignInCard, LedverySignInMethod, ListFilesParams, LoginResponse, NarrationPlayer, RegisterHoneypot, ScaleMuleClient, ScaleMuleConfig, ScaleMuleMedia, ScaleMuleProvider, UseAnalyticsOptions, UseAnalyticsReturn, UseAuthReturn, UseBillingReturn, UseContentReturn, UseUserReturn, User, VoteButton, captureLedveryArrival, composePhone, connectLedveryAccount, createSafeLogger, forgetLedveryPreferences, ledverySignInUrl, normalizePhone, phoneCountries, sanitizeForLog, startLedverySignIn, useAnalytics, useAudio, useAuth, useBilling, useContent, useExperiment, useFeatureFlags, useFeedback, useFileStatus, useHoneypot, useMedia, useMoney, useMoneyClient, usePushNotifications, useRealtime, useScaleMule, useScaleMuleClient, useShare, useTtsJob, useUser, useVote, validateForm, validators };
-export type { AudioFile, AudioUploadResult, ConversationKind, FeatureFlagEvaluation, FeatureFlagEvaluation as FeatureFlagResult, FeedbackItem, FeedbackItemInput, FeedbackPriority, FeedbackStatus, FeedbackType, FeedbackWidgetConfig, FeedbackWidgetProps, HoneypotFieldName, LedveryAppCardProps, LedveryInCardSignIn, LedveryLinkInput, LedveryLinkOutcome, LedverySignInCardProps, LedverySignInStartOptions, MediaPolicy, MediaUploadResult, NarrationPlayerAudio, NarrationPlayerProps, PasswordValidationResult, PhoneCountry, PhoneValidationResult, RealtimeEvent, RealtimeMessage, RealtimeStatus, RegisterHoneypotProps, ScaleMuleMediaProps, ScaleMuleProviderProps, SecurityChallenge, SecurityChallengePrompt, UseAudioReturn, UseAudioUploadOptions, UseExperimentOptions, UseExperimentReturn, UseFeatureFlagsOptions, UseFeatureFlagsReturn, UseFeedbackOptions, UseFeedbackResult, UseFileStatusOptions, UseFileStatusReturn, UseFeatureFlagsOptions as UseFlagsOptions, UseFeatureFlagsReturn as UseFlagsReturn, UseHoneypotReturn, UseMediaReturn, UseMediaUploadOptions, UsePushNotificationsOptions, UsePushNotificationsReturn, UseRealtimeOptions, UseRealtimeReturn, UseShareOptions, UseShareReturn, UseTtsJobOptions, UseTtsJobReturn, UseVoteOptions, UseVoteReturn, UsernameValidationResult, VoteButtonClassNames, VoteButtonProps, VoteState };
+export { ApiError$1 as ApiError, type AudioFile, type AudioUploadResult, type ConversationKind, type FeatureFlagEvaluation, type FeatureFlagEvaluation as FeatureFlagResult, type FeedbackItem, type FeedbackItemInput, type FeedbackPriority, type FeedbackStatus, type FeedbackType, FeedbackWidget, type FeedbackWidgetConfig, type FeedbackWidgetProps, type HoneypotFieldName, ListFilesParams, LoginResponse, type MediaPolicy, type MediaUploadResult, NarrationPlayer, type NarrationPlayerAudio, type NarrationPlayerProps, type PasswordValidationResult, type PhoneCountry, type PhoneValidationResult, type RealtimeEvent, type RealtimeMessage, type RealtimeStatus, RegisterHoneypot, type RegisterHoneypotProps, ScaleMuleClient, ScaleMuleConfig, ScaleMuleMedia, type ScaleMuleMediaProps, ScaleMuleProvider, type ScaleMuleProviderProps, type SecurityChallenge, type SecurityChallengePrompt, UseAnalyticsOptions, UseAnalyticsReturn, type UseAudioReturn, type UseAudioUploadOptions, UseAuthReturn, UseBillingReturn, UseContentReturn, type UseExperimentOptions, type UseExperimentReturn, type UseFeatureFlagsOptions, type UseFeatureFlagsReturn, type UseFeedbackOptions, type UseFeedbackResult, type UseFileStatusOptions, type UseFileStatusReturn, type UseFeatureFlagsOptions as UseFlagsOptions, type UseFeatureFlagsReturn as UseFlagsReturn, type UseHoneypotReturn, type UseMediaReturn, type UseMediaUploadOptions, type UsePushNotificationsOptions, type UsePushNotificationsReturn, type UseRealtimeOptions, type UseRealtimeReturn, type UseShareOptions, type UseShareReturn, type UseTtsJobOptions, type UseTtsJobReturn, UseUserReturn, type UseVoteOptions, type UseVoteReturn, User, type UsernameValidationResult, VoteButton, type VoteButtonClassNames, type VoteButtonProps, type VoteState, composePhone, createSafeLogger, normalizePhone, phoneCountries, sanitizeForLog, useAnalytics, useAudio, useAuth, useBilling, useContent, useExperiment, useFeatureFlags, useFeedback, useFileStatus, useHoneypot, useMedia, useMoney, useMoneyClient, usePushNotifications, useRealtime, useScaleMule, useScaleMuleClient, useShare, useTtsJob, useUser, useVote, validateForm, validators };

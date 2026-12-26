@@ -134,7 +134,6 @@ function validateSafeRedirect(input, opts = {}) {
   if (!input || typeof input !== "string") return defaultPath;
   const trimmed = input.trim();
   if (!trimmed) return defaultPath;
-  if (/[\u0000-\u001f\u007f\\]/.test(trimmed)) return defaultPath;
   if (!isSafeSchemeRelative(trimmed)) return defaultPath;
   const colon = trimmed.indexOf(":");
   if (colon > 0 && colon < 15) {
