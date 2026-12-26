@@ -1,4 +1,4 @@
-import { ac as StorageAdapter, A as ApiError } from './index-BOPHR50i.mjs';
+import { StorageAdapter, ApiError } from './index.mjs';
 
 /**
  * ScaleMule API Client
@@ -237,4 +237,5 @@ declare class ScaleMuleClient {
  */
 declare function createClient(config: ClientConfig): ScaleMuleClient;
 
-export { type ClientConfig, type RequestOptions, ScaleMuleClient, type ScaleMuleEnvironment, createClient };
+export { ScaleMuleClient, createClient };
+export type { ClientConfig, RequestOptions, ScaleMuleEnvironment };

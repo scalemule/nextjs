@@ -625,6 +625,7 @@ describe('LedverySignInCard, sign-in inside the card', () => {
     expect(surface({ backgroundColor: 'rgb(26, 46, 72)' }, undefined, 'dark')).toBe('rgb(26, 46, 72)')
     expect(surface({}, undefined, 'dark')).toBe('#1B1E26')
     expect(surface({ backgroundColor: 'rgba(1, 2, 3, 0.5)' })).toBe('#FFFFFF')
+    expect(surface({ backgroundColor: 'rgba(250, 251, 252, 0.96)' })).toBe('rgb(250, 251, 252)')
     expect(surface({ backgroundImage: 'linear-gradient(red, blue)' })).toBe('#FFFFFF')
     expect(surface({}, '#123456')).toBe('#123456')
   })
