@@ -283,7 +283,9 @@ function colourBehind(card: HTMLElement | null): string | undefined {
     const { backgroundColor: colour, backgroundImage: image } = getComputedStyle(node)
     if (image && image !== 'none') return undefined
     if (!colour || colour === 'transparent' || /^rgba\(.*,\s*0\)$/.test(colour)) continue
-    return /^rgb\(/.test(colour) ? colour : undefined
+    // A panel at 90% or more reads as solid.
+    const [red, green, blue, alpha = '1'] = colour.match(/^rgba?\([^)]*\)$/) ? colour.match(/[\d.]+/g) ?? [] : []
+    return blue !== undefined && Number(alpha) >= 0.9 ? `rgb(${red}, ${green}, ${blue})` : undefined
   }
   return undefined
 }

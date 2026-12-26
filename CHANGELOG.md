@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.101
+
+- The "Secured by Ledvery" card also takes the colour of a panel that is almost solid (90% or more), not only of a fully solid one.
+
 ## 0.1.100
 
 - **The "Secured by Ledvery" card looks the same on every site.** A page that styles all its buttons, links, titles or fields inside a wrapper (`.page button { … }`) outranked the card's own rules: dark icons on dark buttons, a filled shape in place of the Back arrow. The page's element rules are now taken back inside the card, and the card's own rules rank above them. The application's own `password.form` keeps the page's rules for its fields and buttons; plain text in it takes the card's size and colour.

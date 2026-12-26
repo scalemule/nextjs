@@ -1,8 +1,9 @@
-import { exposureEvent, experimentVariant } from '@scalemule/sdk';
+import { validateIP, exposureEvent, experimentVariant } from '@scalemule/sdk';
 import { createMoneyClient } from '@scalemule/money';
 import { cookies, headers } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { LedveryClient } from '@scalemule/ledvery';
+import { createFetchTransport, ScaleMuleAi } from '@scalemule/ai';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { FlagClient } from '@scalemule/sdk/flags/server';
 
@@ -10,15 +11,15 @@ import { FlagClient } from '@scalemule/sdk/flags/server';
 
 // src/types/index.ts
 var ScaleMuleApiError = class extends Error {
-  constructor(error2, status) {
-    super(error2.message);
+  constructor(error3, status) {
+    super(error3.message);
     this.name = "ScaleMuleApiError";
-    this.code = error2.code;
-    this.field = error2.field;
+    this.code = error3.code;
+    this.field = error3.field;
     this.status = status;
-    this.requestId = error2.requestId;
-    this.traceId = error2.traceId;
-    this.problem = error2.problem;
+    this.requestId = error3.requestId;
+    this.traceId = error3.traceId;
+    this.problem = error3.problem;
   }
 };
 
@@ -51,18 +52,6 @@ function withoutAuthSecrets(value) {
 }
 
 // src/server/context.ts
-function validateIP(ip) {
-  if (!ip) return void 0;
-  const trimmed = ip.trim();
-  if (!trimmed) return void 0;
-  const ipv4Regex = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
-  const ipv6Regex = /^(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}$|^::(?:[0-9a-fA-F]{1,4}:){0,6}[0-9a-fA-F]{1,4}$|^(?:[0-9a-fA-F]{1,4}:){1,7}:$|^(?:[0-9a-fA-F]{1,4}:){0,6}::(?:[0-9a-fA-F]{1,4}:){0,5}[0-9a-fA-F]{1,4}$/;
-  const ipv4MappedRegex = /^::ffff:(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/i;
-  if (ipv4Regex.test(trimmed) || ipv6Regex.test(trimmed) || ipv4MappedRegex.test(trimmed)) {
-    return trimmed;
-  }
-  return void 0;
-}
 function extractClientContext(request, options = {}) {
   const headers3 = request.headers;
   let ip;
@@ -216,9 +205,31 @@ function buildFlagContext(clientContext, extraContext = {}) {
   return context;
 }
 
+// src/server/path-safety.ts
+var CONTROL = /[\u0000-\u001f\u007f]/;
+function isSafePathSegment(segment) {
+  if (typeof segment !== "string") return false;
+  if (segment.length === 0 || segment.length > 256) return false;
+  if (segment === "." || segment === "..") return false;
+  if (/[\\/%?#]/.test(segment)) return false;
+  if (CONTROL.test(segment)) return false;
+  return true;
+}
+function encodePathSegment(segment, name = "path segment") {
+  if (!isSafePathSegment(segment)) {
+    throw new Error(`Invalid ${name}`);
+  }
+  return encodeURIComponent(segment);
+}
+function hasUnsafePathSyntax(path) {
+  const pathname = path.split(/[?#]/, 1)[0];
+  if (pathname.includes("\\") || CONTROL.test(pathname) || /%5c/i.test(pathname)) return true;
+  return pathname.split("/").some((part) => /^(?:\.|%2e){1,2}$/i.test(part));
+}
+
 // src/error-context.ts
-function withErrorContext(error2, responseData, headers3) {
-  const enriched = { ...error2 };
+function withErrorContext(error3, responseData, headers3) {
+  const enriched = { ...error3 };
   const meta = responseData?.meta;
   const requestId = meta?.request_id ?? headers3?.get("x-request-id") ?? void 0;
   if (requestId !== void 0 && enriched.requestId === void 0) {
@@ -236,6 +247,12 @@ function withErrorContext(error2, responseData, headers3) {
 }
 
 // src/server/client.ts
+function encodePathSegment2(value, name) {
+  if (!isSafePathSegment(value)) {
+    throw new ScaleMuleApiError({ code: "INVALID_PATH", message: `Invalid ${name}` }, 400);
+  }
+  return encodeURIComponent(value);
+}
 var GATEWAY_URLS = {
   dev: "https://api-dev.scalemule.com",
   prod: "https://api.scalemule.com"
@@ -362,6 +379,15 @@ var ScaleMuleServer = class {
     // User/Profile Methods
     // ==========================================================================
     this.user = {
+      /** Server only. Resolve the authenticated subject and the active Auth session for export. */
+      exportIdentity: (sessionToken, onTokenRotated) => this.request("GET", "/v1/auth/me", { sessionToken, onTokenRotated, sensitive: true }),
+      exportSessions: (sessionToken, onTokenRotated) => this.request(
+        "GET",
+        "/v1/auth/sessions",
+        { sessionToken, onTokenRotated, sensitive: true }
+      ),
+      /** Raw server-side Auth response. Browser downloads must go through the reauthentication route. */
+      readAccountExport: (sessionToken, onTokenRotated) => this.request("GET", "/v1/auth/me/export", { sessionToken, onTokenRotated, sensitive: true }),
       /**
        * Update user profile
        */
@@ -376,8 +402,10 @@ var ScaleMuleServer = class {
        * Change password
        */
       changePassword: async (sessionToken, currentPassword, newPassword, options) => {
-        return this.request("POST", "/v1/auth/change-password", {
+        return this.request("POST", "/v1/auth/password/change", {
           sessionToken,
+          sensitive: true,
+          clientContext: options?.clientContext,
           body: { current_password: currentPassword, new_password: newPassword },
           onTokenRotated: options?.onTokenRotated
         });
@@ -386,8 +414,10 @@ var ScaleMuleServer = class {
        * Change email
        */
       changeEmail: async (sessionToken, newEmail, password, options) => {
-        return this.request("POST", "/v1/auth/change-email", {
+        return this.request("POST", "/v1/auth/email/change", {
           sessionToken,
+          sensitive: true,
+          clientContext: options?.clientContext,
           body: { new_email: newEmail, password },
           onTokenRotated: options?.onTokenRotated
         });
@@ -433,9 +463,10 @@ var ScaleMuleServer = class {
        * ```
        */
       set: async (key, value) => {
-        return this.request("PUT", `/v1/vault/secrets/${encodeURIComponent(key)}`, {
+        const written = await this.request("PUT", `/v1/vault/secrets/${encodeURIComponent(key)}`, {
           body: { value }
         });
+        return { value, version: written.version };
       },
       /**
        * Delete a secret from the tenant vault
@@ -462,21 +493,27 @@ var ScaleMuleServer = class {
        * Rollback to a specific version
        */
       rollback: async (key, version) => {
-        return this.request(
+        const written = await this.request(
           "POST",
           `/v1/vault/actions/rollback/${encodeURIComponent(key)}`,
           { body: { version } }
         );
+        const current = await this.request(
+          "GET",
+          `/v1/vault/secrets/${encodeURIComponent(key)}`
+        );
+        return { value: current.value, version: written.version ?? current.version };
       },
       /**
        * Rotate a secret (copy current version as new version)
        */
       rotate: async (key, newValue) => {
-        return this.request(
+        const rotated = await this.request(
           "POST",
           `/v1/vault/actions/rotate/${encodeURIComponent(key)}`,
           { body: { value: newValue } }
         );
+        return { value: newValue, version: rotated.new_version ?? rotated.version };
       }
     };
     // ==========================================================================
@@ -530,7 +567,7 @@ var ScaleMuleServer = class {
        * ```
        */
       set: async (key, type, data, inheritsFrom) => {
-        return this.request(
+        const written = await this.request(
           "PUT",
           `/v1/vault/bundles/${encodeURIComponent(key)}`,
           {
@@ -541,6 +578,7 @@ var ScaleMuleServer = class {
             }
           }
         );
+        return { type, data, version: written.version };
       },
       /**
        * Delete a bundle
@@ -620,13 +658,13 @@ var ScaleMuleServer = class {
        * Get file info
        */
       get: async (fileId) => {
-        return this.request("GET", `/v1/storage/files/${fileId}/info`);
+        return this.request("GET", `/v1/storage/files/${encodePathSegment2(fileId, "file id")}/info`);
       },
       /**
        * Delete file
        */
       delete: async (userId, fileId) => {
-        return this.request("DELETE", `/v1/storage/files/${fileId}`, { userId });
+        return this.request("DELETE", `/v1/storage/files/${encodePathSegment2(fileId, "file id")}`, { userId });
       },
       /**
        * Upload file (from server - use FormData)
@@ -733,7 +771,7 @@ var ScaleMuleServer = class {
        * Delete a webhook subscription
        */
       delete: async (id) => {
-        return this.request("DELETE", `/v1/webhooks/${id}`);
+        return this.request("DELETE", `/v1/webhooks/${encodePathSegment2(id, "webhook id")}`);
       },
       /**
        * Update a webhook subscription
@@ -741,7 +779,7 @@ var ScaleMuleServer = class {
       update: async (id, data) => {
         return this.request(
           "PATCH",
-          `/v1/webhooks/${id}`,
+          `/v1/webhooks/${encodePathSegment2(id, "webhook id")}`,
           { body: data }
         );
       },
@@ -914,6 +952,9 @@ var ScaleMuleServer = class {
    * @param options.clientContext - End user context to forward (IP, user agent, etc.)
    */
   async request(method, path, options = {}) {
+    if (hasUnsafePathSyntax(path)) {
+      throw new ScaleMuleApiError({ code: "INVALID_PATH", message: "Refusing a request path with dot segments or backslashes" }, 400);
+    }
     const url = `${this.gatewayUrl}${path}`;
     const headers3 = {
       "x-api-key": this.apiKey,
@@ -933,6 +974,7 @@ var ScaleMuleServer = class {
     try {
       const response = await fetch(url, {
         method,
+        ...options.sensitive ? { cache: "no-store", redirect: "error" } : {},
         headers: headers3,
         body: options.body ? JSON.stringify(options.body) : void 0
       });
@@ -951,8 +993,8 @@ var ScaleMuleServer = class {
           code: `HTTP_${response.status}`,
           message: responseData?.message || text || response.statusText
         };
-        const error2 = withErrorContext(baseError, responseData, response.headers);
-        if (response.status === 401 && options.sessionToken && !options.isAutoRefresh) {
+        const error3 = withErrorContext(baseError, responseData, response.headers);
+        if (response.status === 401 && options.sessionToken && !options.isAutoRefresh && !options.sensitive) {
           if (this.debug) console.log("[ScaleMule Server] 401 received, attempting auto-refresh...");
           try {
             this.onRefreshStart?.();
@@ -974,12 +1016,12 @@ var ScaleMuleServer = class {
             if (this.debug) console.error("[ScaleMule Server] Auto-refresh failed:", refreshErr);
             const refreshApiError = refreshErr instanceof ScaleMuleApiError ? { code: refreshErr.code, message: refreshErr.message } : { code: "REFRESH_FAILED", message: "Auto-refresh failed" };
             this.onAutoRefreshFailed?.(refreshApiError);
-            throw new ScaleMuleApiError(error2, response.status);
+            throw new ScaleMuleApiError(error3, response.status);
           } finally {
             this.onRefreshEnd?.();
           }
         }
-        throw new ScaleMuleApiError(error2, response.status);
+        throw new ScaleMuleApiError(error3, response.status);
       }
       const data = responseData?.data !== void 0 ? responseData.data : responseData;
       return data;
@@ -1100,11 +1142,11 @@ function appendClearSessionCookies(headers3, options) {
   headers3.append("Set-Cookie", createClearCookieHeader(SESSION_COOKIE_NAME, options));
   headers3.append("Set-Cookie", createClearCookieHeader(USER_ID_COOKIE_NAME, options));
 }
-function clearSessionWithError(error2, options = {}, status = 401) {
+function clearSessionWithError(error3, options = {}, status = 401) {
   const headers3 = new Headers();
   headers3.set("Content-Type", "application/json");
   appendClearSessionCookies(headers3, options);
-  return new Response(JSON.stringify({ success: false, error: error2 }), {
+  return new Response(JSON.stringify({ success: false, error: error3 }), {
     status,
     headers: headers3
   });
@@ -1370,8 +1412,25 @@ function withCSRFToken(response, token) {
   });
   return response;
 }
+function readCsrfCookie(request) {
+  const jar = request.cookies;
+  if (jar && typeof jar.get === "function") return jar.get(CSRF_COOKIE_NAME)?.value;
+  const header = request.headers.get("cookie");
+  if (!header) return void 0;
+  for (const part of header.split(";")) {
+    const [name, ...rest] = part.trim().split("=");
+    if (name === CSRF_COOKIE_NAME) {
+      try {
+        return decodeURIComponent(rest.join("="));
+      } catch {
+        return void 0;
+      }
+    }
+  }
+  return void 0;
+}
 function validateCSRFToken(request) {
-  const cookieToken = request.cookies.get(CSRF_COOKIE_NAME)?.value;
+  const cookieToken = readCsrfCookie(request);
   if (!cookieToken) {
     return "Missing CSRF cookie";
   }
@@ -1385,7 +1444,7 @@ function validateCSRFToken(request) {
   return void 0;
 }
 async function validateCSRFTokenAsync(request, body) {
-  const cookieToken = request.cookies.get(CSRF_COOKIE_NAME)?.value;
+  const cookieToken = readCsrfCookie(request);
   if (!cookieToken) {
     return "Missing CSRF cookie";
   }
@@ -1404,10 +1463,10 @@ async function validateCSRFTokenAsync(request, body) {
 function withCSRFProtection(handler) {
   return async (request) => {
     if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) {
-      const error2 = validateCSRFToken(request);
-      if (error2) {
+      const error3 = validateCSRFToken(request);
+      if (error3) {
         return NextResponse.json(
-          { error: "CSRF validation failed", message: error2 },
+          { error: "CSRF validation failed", message: error3 },
           { status: 403 }
         );
       }
@@ -1444,16 +1503,37 @@ function isSameOriginRequest(request) {
   }
   return true;
 }
-var SERVICES = /* @__PURE__ */ new Set(["storage", "photo", "video", "audio", "media", "tts", "social", "chat", "realtime", "money", "billing", "flags", "notifications", "search", "presence", "conference", "gallop", "data", "forms", "preferences", "feedback", "referrals"]);
+var SERVICES = /* @__PURE__ */ new Set(["storage", "photo", "photos", "video", "videos", "audio", "media", "tts", "social", "chat", "realtime", "money", "billing", "flags", "notifications", "search", "presence", "conference", "gallop", "data", "forms", "preferences", "feedback", "referrals"]);
+var REFUSED_BROWSER_SERVICES = /* @__PURE__ */ new Set(["auth", "admin", "internal", "vault", "secrets", "identity", "ops"]);
+var BROWSER_SERVICE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+var MAX_BROWSER_SERVICES = 16;
+var NO_BROWSER_SERVICES = /* @__PURE__ */ new Set();
+var checkedBrowserServices = /* @__PURE__ */ new WeakMap();
+function resolveBrowserServices(names) {
+  if (names === void 0) return NO_BROWSER_SERVICES;
+  const known = checkedBrowserServices.get(names);
+  if (known) return known;
+  if (!Array.isArray(names)) throw new TypeError("[ScaleMule] browserServices must be an array of service names");
+  if (names.length > MAX_BROWSER_SERVICES) throw new TypeError(`[ScaleMule] browserServices accepts at most ${MAX_BROWSER_SERVICES} names`);
+  const services = /* @__PURE__ */ new Set();
+  for (const name of names) {
+    if (typeof name !== "string" || name.length > 64 || !BROWSER_SERVICE_NAME.test(name)) {
+      throw new TypeError('[ScaleMule] browserServices: each name is the part after /v1/ in lower-case letters, digits and hyphens (for example "agent-projects")');
+    }
+    if (REFUSED_BROWSER_SERVICES.has(name)) {
+      throw new TypeError(`[ScaleMule] browserServices: "${name}" is never available through the browser proxy`);
+    }
+    services.add(name);
+  }
+  checkedBrowserServices.set(names, services);
+  return services;
+}
 var AUTH_ROUTES = /* @__PURE__ */ new Set([
   "GET me",
   "GET mfa/status",
   "GET oauth/providers",
   "PATCH profile",
-  "POST change-password",
-  "POST change-email",
   "POST delete-account",
-  "POST export-data",
   "POST mfa/setup",
   "POST mfa/verify",
   "POST mfa/disable",
@@ -1498,9 +1578,16 @@ async function browserProxy(request, path, config) {
   if (request.headers.get("x-api-key") !== key) return error("CSRF_ERROR", 403);
   const authOperation = `${request.method} ${path.slice(2).join("/")}`;
   const authRoute = path[1] === "auth" && (AUTH_ROUTES.has(authOperation) || request.method === "DELETE" && path[2] === "oauth" && path[3] === "providers" && path.length === 5);
-  if (path[0] !== "v1" || !(SERVICES.has(path[1]) || authRoute) || path.some((part) => !part || part === "." || part === ".." || /[\\/%\u0000-\u001f]/.test(part))) return error("NOT_FOUND", 404);
-  const session = await getSession({ allowBearer: false });
-  if (!session && !(authRoute && PUBLIC_AUTH_ROUTES.has(authOperation)) && !PUBLIC_DATA_ROUTES.has(`${request.method} ${path.slice(1).join("/")}`)) return error("UNAUTHORIZED", 401);
+  let appServices;
+  try {
+    appServices = resolveBrowserServices(config.browserServices);
+  } catch {
+    return error("BROWSER_SERVICES_INVALID", 503);
+  }
+  if (path[0] !== "v1" || !(SERVICES.has(path[1]) || appServices.has(path[1]) || authRoute) || path.some((part) => !part || part === "." || part === ".." || /[\\/%\u0000-\u001f]/.test(part))) return error("NOT_FOUND", 404);
+  const publicPolicy = request.method === "GET" && path.length === 3 && path[1] === "storage" && path[2] === "policy" && !new URL(request.url).search;
+  const session = publicPolicy ? null : await getSession({ allowBearer: false });
+  if (!session && !publicPolicy && !(authRoute && PUBLIC_AUTH_ROUTES.has(authOperation)) && !PUBLIC_DATA_ROUTES.has(`${request.method} ${path.slice(1).join("/")}`)) return error("UNAUTHORIZED", 401);
   const gateway = resolveGatewayUrl({ ...config.client, gatewayUrl: config.browserGatewayUrl || process.env.NEXT_PUBLIC_SCALEMULE_GATEWAY_URL || config.client?.gatewayUrl });
   const target = new URL(`${gateway.replace(/\/$/, "")}/${path.map(encodeURIComponent).join("/")}`);
   target.search = new URL(request.url).search;
@@ -1557,6 +1644,97 @@ async function browserProxy(request, path, config) {
   }
 }
 
+// src/server/account-export.ts
+var COOKIE = "sm_export_intent";
+var TTL = 600;
+var encoder = new TextEncoder();
+async function signature(key, values) {
+  const data = encoder.encode(JSON.stringify(["scalemule:account-export:v1", ...values]));
+  const mac = await crypto.subtle.sign("HMAC", key, data);
+  return Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+function error2(code, message, status) {
+  return Response.json({ success: false, error: { code, message } }, { status });
+}
+async function accountExport(request, start, sm, apiKey, options) {
+  if (validateCSRFToken(request)) return error2("CSRF_ERROR", "Refresh this page and try again.", 403);
+  if (!apiKey?.startsWith("sm_sk_")) return error2("EXPORT_UNAVAILABLE", "Export is not configured.", 503);
+  const session = await getSession({ allowBearer: false });
+  if (!session) return error2("UNAUTHORIZED", "Sign in to export your account.", 401);
+  const secure = process.env.NODE_ENV === "production" || options.secure;
+  const cookie = (value) => COOKIE + "=" + value + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" + (value ? TTL : 0) + (secure ? "; Secure" : "");
+  let rotated;
+  const onTokenRotated = (value) => {
+    rotated = value;
+  };
+  const finish = (response2) => {
+    if (rotated) {
+      const fresh = withRefreshedSession(rotated, session.userId, {}, options);
+      for (const value of fresh.headers.getSetCookie()) response2.headers.append("Set-Cookie", value);
+    }
+    return response2;
+  };
+  const refused = () => {
+    const response2 = error2("REAUTHENTICATION_REQUIRED", "Start again and sign in to the same account to download your data.", 403);
+    response2.headers.append("Set-Cookie", cookie(""));
+    return finish(response2);
+  };
+  let response;
+  try {
+    const intent = request.headers.get("cookie")?.split(";").map((p) => p.trim()).find((p) => p.startsWith(COOKIE + "="))?.slice(COOKIE.length + 1) || "";
+    const [issued, previous, mac] = intent.split(".");
+    const now = Date.now();
+    if (!start && (!/^\d{13}\.[0-9a-f]{64}\.[0-9a-f]{64}$/.test(intent) || Number(issued) > now || now - Number(issued) > TTL * 1e3)) return refused();
+    const key = await crypto.subtle.importKey("raw", encoder.encode(apiKey), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const user = await sm.user.exportIdentity(session.sessionToken, onTokenRotated);
+    if (!user?.id || user.id !== session.userId || user.status !== "active") return refused();
+    if (!start && !constantTimeEqual(mac, await signature(key, ["intent", user.id, issued, previous]))) return refused();
+    const listed = await sm.user.exportSessions(rotated || session.sessionToken, onTokenRotated);
+    const current = listed.sessions.filter((s) => s.is_current === true);
+    if (current.length !== 1 || !current[0].id) return refused();
+    const fingerprint = await signature(key, ["session", current[0].id]);
+    if (start) {
+      const time = String(Date.now());
+      const seal = await signature(key, ["intent", user.id, time, fingerprint]);
+      response = Response.json({ success: true, data: { expires_in: TTL } });
+      response.headers.append("Set-Cookie", cookie([time, fingerprint, seal].join(".")));
+    } else {
+      const signedIn = Date.parse(current[0].created_at);
+      if (!Number.isFinite(signedIn) || signedIn <= Number(issued) || signedIn > Date.now() || constantTimeEqual(previous, fingerprint)) return refused();
+      const data = await sm.user.readAccountExport(rotated || session.sessionToken, onTokenRotated);
+      const result = projectAccountExport(data, user.id);
+      if (!result) return refused();
+      response = Response.json({ success: true, data: result });
+      response.headers.append("Set-Cookie", cookie(""));
+    }
+  } catch (err) {
+    if (err instanceof ScaleMuleApiError && err.status === 401) return refused();
+    response = error2("EXPORT_UNAVAILABLE", "Account export is unavailable. Try again later.", 503);
+  }
+  return finish(response);
+}
+function fields(row, names) {
+  if (!row || typeof row !== "object") throw new Error("Invalid export record");
+  const result = {};
+  for (const name of names) {
+    const value = row[name];
+    if (value !== null && (name.endsWith("_verified") ? typeof value !== "boolean" : typeof value !== "string")) throw new Error("Invalid export field");
+    result[name] = value;
+  }
+  return result;
+}
+function projectAccountExport(data, id) {
+  if (!Array.isArray(data.sessions) || !Array.isArray(data.oauth_providers) || typeof data.exported_at !== "string" || !Number.isFinite(Date.parse(data.exported_at))) return null;
+  const user = fields(data.user, ["id", "email", "email_verified", "phone", "phone_verified", "full_name", "username", "status", "created_at"]);
+  if (user.id !== id || user.status !== "active") return null;
+  return {
+    user,
+    sessions: data.sessions.map((s) => fields(s, ["ip_address", "user_agent", "created_at", "expires_at"])),
+    oauth_providers: data.oauth_providers.map((p) => fields(p, ["provider", "provider_email", "linked_at"])),
+    exported_at: data.exported_at
+  };
+}
+
 // src/session-errors.ts
 var SESSION_ENDED_CODES = /* @__PURE__ */ new Set([
   "UNAUTHORIZED",
@@ -1568,9 +1746,9 @@ var SESSION_ENDED_CODES = /* @__PURE__ */ new Set([
   "TOKEN_EXPIRED",
   "TOKEN_INVALID"
 ]);
-function isSessionEndedError(error2) {
-  if (!error2 || typeof error2 !== "object") return false;
-  const { status, code } = error2;
+function isSessionEndedError(error3) {
+  if (!error3 || typeof error3 !== "object") return false;
+  const { status, code } = error3;
   if (status === 401) return true;
   return typeof code === "string" && SESSION_ENDED_CODES.has(code);
 }
@@ -1582,6 +1760,15 @@ function errorResponse(code, message, status) {
     { status, headers: { "Content-Type": "application/json" } }
   );
 }
+function recoveryPolicyError(error3) {
+  if (!(error3 instanceof ScaleMuleApiError)) return;
+  if (error3.code === "TRUST_SCORE_TOO_LOW") {
+    return errorResponse("RECOVERY_RESTRICTED", "Unable to verify this request. Please try again later.", 403);
+  }
+  if (error3.status === 429 || error3.code === "RATE_LIMITED") {
+    return errorResponse("RATE_LIMITED", "Too many attempts. Please try again later.", 429);
+  }
+}
 function successResponse(data, status = 200) {
   return new Response(
     JSON.stringify({ success: true, data }),
@@ -1589,6 +1776,7 @@ function successResponse(data, status = 200) {
   );
 }
 function createAuthRoutes(config = {}) {
+  resolveBrowserServices(config.browserServices);
   const sm = createServerClient(config.client);
   const cookieOptions = config.cookies || {};
   const sessionData = (user, token) => ({
@@ -1786,7 +1974,11 @@ function createAuthRoutes(config = {}) {
           if (!email) {
             return errorResponse("VALIDATION_ERROR", "Email required", 400);
           }
-          const result = await sm.auth.forgotPassword(email, { clientContext });
+          try {
+            await sm.auth.forgotPassword(email, { clientContext });
+          } catch (err) {
+            return recoveryPolicyError(err) ?? errorResponse("RECOVERY_UNAVAILABLE", "Unable to request a reset. Please try again later.", 503);
+          }
           return successResponse({ message: "If an account exists, a reset email has been sent" });
         }
         // ==================== Reset Password ====================
@@ -1798,12 +1990,16 @@ function createAuthRoutes(config = {}) {
           try {
             await sm.auth.resetPassword(token, new_password, { clientContext });
           } catch (err) {
-            const apiErr = err instanceof ScaleMuleApiError ? err : null;
-            return errorResponse(
-              apiErr?.code || "RESET_FAILED",
-              apiErr?.message || "Password reset failed",
-              400
-            );
+            const policy = recoveryPolicyError(err);
+            if (policy) return policy;
+            const code = err instanceof ScaleMuleApiError ? err.code : void 0;
+            if (code === "INVALID_TOKEN" || code === "TOKEN_EXPIRED") {
+              return errorResponse(code, "Invalid or expired reset link.", 400);
+            }
+            if (code === "INVALID_INPUT" || code === "VALIDATION_ERROR") {
+              return errorResponse(code, "Check the password requirements.", 400);
+            }
+            return errorResponse("RECOVERY_UNAVAILABLE", "Unable to reset the password. Please try again later.", 503);
           }
           return clearSession({ message: "Password reset successful" }, cookieOptions);
         }
@@ -1909,45 +2105,52 @@ function createAuthRoutes(config = {}) {
             cookieOptions
           );
         }
-        // ==================== Change Password ====================
-        case "change-password": {
+        // These cookie-only operations never accept a user ID or credentials in a URL.
+        case "export-data/start":
+        case "export-data":
+          return await accountExport(
+            request,
+            path === "export-data/start",
+            sm,
+            config.client?.apiKey || process.env.SCALEMULE_API_KEY,
+            cookieOptions
+          );
+        case "change-password":
+        case "change-email": {
           const session = await getSession({ allowBearer: config.sessionMode === "bearer" });
-          if (!session) {
-            return errorResponse("UNAUTHORIZED", "Authentication required", 401);
+          if (!session) return errorResponse("UNAUTHORIZED", "Authentication required", 401);
+          const password = path === "change-password" ? body?.current_password : body?.password;
+          const value = path === "change-password" ? body?.new_password : body?.new_email;
+          if (typeof password !== "string" || !password || typeof value !== "string" || !value.trim()) {
+            return errorResponse("VALIDATION_ERROR", "Enter your current password and the new value.", 400);
           }
-          const { current_password, new_password } = body;
-          if (!current_password || !new_password) {
-            return errorResponse("VALIDATION_ERROR", "Current and new password required", 400);
-          }
-          let rotated = null;
+          let rotated;
+          const options = { clientContext, onTokenRotated: (token) => {
+            rotated = token;
+          } };
+          let response;
           try {
-            await sm.user.changePassword(
-              session.sessionToken,
-              current_password,
-              new_password,
-              {
-                onTokenRotated: (newToken) => {
-                  rotated = newToken;
-                }
-              }
-            );
+            if (path === "change-password") {
+              const result = await sm.user.changePassword(session.sessionToken, password, value, options);
+              if (!result?.message) throw new Error("Missing acknowledgement");
+              response = successResponse({ message: "Password changed successfully" });
+            } else {
+              const result = await sm.user.changeEmail(session.sessionToken, value.trim(), password, options);
+              if (!result?.message) throw new Error("Missing acknowledgement");
+              response = successResponse({ message: "Check your new address to confirm the change." });
+            }
           } catch (err) {
-            const apiErr = err instanceof ScaleMuleApiError ? err : null;
-            return errorResponse(
-              apiErr?.code || "CHANGE_FAILED",
-              apiErr?.message || "Failed to change password",
-              400
-            );
+            const code = err instanceof ScaleMuleApiError ? err.code : "";
+            if (code === "INVALID_PASSWORD") response = errorResponse(code, "Check your current password.", 400);
+            else if (code === "NO_PASSWORD") response = errorResponse(code, "This account has no password. Use your sign-in provider.", 400);
+            else if (err instanceof ScaleMuleApiError && err.status === 429) response = errorResponse("RATE_LIMITED", "Please wait and try again.", 429);
+            else response = errorResponse("CHANGE_FAILED", "Could not confirm this change. Check the details and try again.", 400);
           }
           if (rotated) {
-            return withRefreshedSession(
-              rotated,
-              session.userId,
-              { success: true, data: { message: "Password changed successfully" } },
-              cookieOptions
-            );
+            const fresh = withRefreshedSession(rotated, session.userId, {}, cookieOptions);
+            for (const cookie of fresh.headers.getSetCookie()) response.headers.append("Set-Cookie", cookie);
           }
-          return successResponse({ message: "Password changed successfully" });
+          return response;
         }
         // ==================== Switch Account ====================
         // Clears the active session so the user can re-authenticate as a different account.
@@ -2041,11 +2244,25 @@ function createAuthRoutes(config = {}) {
                 rotated = newToken;
               }
             });
-          } catch {
-            return withNorm(clearSession(
-              { error: { code: "SESSION_EXPIRED", message: "Session expired" } },
-              cookieOptions
-            ));
+          } catch (err) {
+            const apiErr = err instanceof ScaleMuleApiError ? err : null;
+            if (isSessionEndedError(apiErr)) {
+              return withNorm(clearSession(
+                { error: { code: "SESSION_EXPIRED", message: "Session expired" } },
+                cookieOptions
+              ));
+            }
+            const failure = errorResponse(
+              apiErr?.code || "SESSION_CHECK_FAILED",
+              "The session could not be checked",
+              apiErr?.status && apiErr.status >= 400 ? apiErr.status : 503
+            );
+            const refreshedToken = rotated;
+            if (refreshedToken) {
+              const carrier = withRefreshedSession(refreshedToken, session.userId, {}, cookieOptions);
+              for (const cookie of carrier.headers.getSetCookie()) failure.headers.append("Set-Cookie", cookie);
+            }
+            return withNorm(failure);
           }
           if (rotated) {
             return withNorm(withRefreshedSession(
@@ -2311,7 +2528,7 @@ function createAnalyticsRoutes(config = {}) {
     try {
       const rawBody = await request.json().catch(() => ({}));
       const body = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : {};
-      const clientContext = extractClientContext(request);
+      const clientContext = extractClientContext(request, config.clientContext);
       if (await shouldSuppressTracking(body, clientContext, request)) {
         return successResponse({ tracked: 0, suppressed: true }, 202);
       }
@@ -2512,6 +2729,7 @@ function validateSafeRedirect(input, opts = {}) {
   if (!input || typeof input !== "string") return defaultPath;
   const trimmed = input.trim();
   if (!trimmed) return defaultPath;
+  if (/[\u0000-\u001f\u007f\\]/.test(trimmed)) return defaultPath;
   if (!isSafeSchemeRelative(trimmed)) return defaultPath;
   const colon = trimmed.indexOf(":");
   if (colon > 0 && colon < 15) {
@@ -2585,10 +2803,10 @@ function createLedveryRoutes(config) {
     const code = url.searchParams.get("code");
     const callbackState = url.searchParams.get("state");
     if (!code) {
-      const error2 = url.searchParams.get("error");
+      const error3 = url.searchParams.get("error");
       const errorDesc = url.searchParams.get("error_description");
       return new Response(
-        JSON.stringify({ error: error2 || "missing_code", message: errorDesc || "No authorization code in callback" }),
+        JSON.stringify({ error: error3 || "missing_code", message: errorDesc || "No authorization code in callback" }),
         { status: 403, headers: { "Content-Type": "application/json" } }
       );
     }
@@ -2714,206 +2932,1103 @@ function getCookieValue(request, name) {
   return match ? decodeURIComponent(match[1]) : void 0;
 }
 
+// src/ledvery-methods.ts
+var LEDVERY_SIGN_IN_METHODS = ["email", "facebook", "google", "apple"];
+function orderLedverySignInMethods(values) {
+  return LEDVERY_SIGN_IN_METHODS.filter((method) => values.includes(method));
+}
+
+// src/server/ledvery-sign-in-methods.ts
+var LEDVERY_FALLBACK_SIGN_IN_METHODS = ["google", "email"];
+var KEEP_MS = 3e4;
+var TIMEOUT_MS = 1500;
+var kept = /* @__PURE__ */ new Map();
+var reported = /* @__PURE__ */ new Map();
+var MethodsFailure = class extends Error {
+  constructor(kind, detail) {
+    super(detail);
+    this.kind = kind;
+    this.detail = detail;
+  }
+};
+function report(key, clientId, failure) {
+  const kinds = reported.get(key) ?? /* @__PURE__ */ new Set();
+  reported.set(key, kinds);
+  if (kinds.has(failure.kind)) return;
+  kinds.add(failure.kind);
+  console.warn(
+    `[scalemule] Ledvery sign-in methods for client "${clientId}" are unavailable (${failure.detail}); showing ${LEDVERY_FALLBACK_SIGN_IN_METHODS.join(" and ")}. Reported once until Ledvery answers.`
+  );
+}
+async function ask(issuer, clientId) {
+  let response;
+  try {
+    response = await fetch(`${issuer}/clients/${encodeURIComponent(clientId)}/sign-in-methods`, {
+      headers: { accept: "application/json" },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(TIMEOUT_MS)
+    });
+  } catch (error3) {
+    const timedOut = error3 instanceof Error && (error3.name === "TimeoutError" || error3.name === "AbortError");
+    throw new MethodsFailure("network", timedOut ? `no answer in ${TIMEOUT_MS} ms` : "network error");
+  }
+  if (!response.ok) throw new MethodsFailure("status", `HTTP ${response.status}`);
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    throw new MethodsFailure("invalid", "the answer is not JSON");
+  }
+  const record = (value) => value && typeof value === "object" ? value : null;
+  const answer = record(record(body)?.data) ?? record(body);
+  if (!answer || !Array.isArray(answer.methods)) throw new MethodsFailure("invalid", "the answer has no method list");
+  if (answer.client_id !== void 0 && answer.client_id !== clientId) {
+    throw new MethodsFailure("invalid", "the answer is for another client");
+  }
+  const methods = orderLedverySignInMethods(answer.methods);
+  if (!methods.length) throw new MethodsFailure("invalid", "the answer names no method the card knows");
+  return methods;
+}
+async function getLedverySignInMethods(options) {
+  const clientId = options.clientId;
+  let issuer;
+  try {
+    issuer = new URL(options.issuer ?? process.env.SCALEMULE_LEDVERY_ISSUER ?? "https://api.ledvery.com").origin;
+  } catch {
+    report("invalid-issuer", clientId, new MethodsFailure("invalid", "the Ledvery issuer is not an address"));
+    return [...LEDVERY_FALLBACK_SIGN_IN_METHODS];
+  }
+  const key = `${issuer} ${clientId}`;
+  const now = Date.now();
+  const known = kept.get(key);
+  if (known && known.until > now) return [...await known.methods];
+  const methods = ask(issuer, clientId).then(
+    (answer) => {
+      reported.delete(key);
+      return answer;
+    },
+    (error3) => {
+      report(key, clientId, error3 instanceof MethodsFailure ? error3 : new MethodsFailure("invalid", "unexpected error"));
+      return [...LEDVERY_FALLBACK_SIGN_IN_METHODS];
+    }
+  );
+  kept.set(key, { until: now + KEEP_MS, methods });
+  return [...await methods];
+}
+
+// src/server/ledvery-native-sign-in.ts
+var LEDVERY_NATIVE_SIGN_IN_OFF = Object.freeze({
+  email: false,
+  phone: false,
+  phoneCountryCodes: []
+});
+var KEEP_MS2 = 3e4;
+var TIMEOUT_MS2 = 1500;
+var kept2 = /* @__PURE__ */ new Map();
+var reported2 = /* @__PURE__ */ new Set();
+function off() {
+  return { ...LEDVERY_NATIVE_SIGN_IN_OFF, phoneCountryCodes: [] };
+}
+function readLedveryNativeSignIn(body) {
+  const record = (value) => value && typeof value === "object" ? value : null;
+  const answer = record(record(body)?.data) ?? record(body);
+  if (!answer || typeof answer.email !== "boolean" || typeof answer.phone !== "boolean") return null;
+  const codes = Array.isArray(answer.phone_country_codes) ? answer.phone_country_codes.filter(
+    (code) => typeof code === "string" && /^[1-9][0-9]{0,3}$/.test(code)
+  ) : [];
+  return { email: answer.email, phone: answer.phone && codes.length > 0, phoneCountryCodes: answer.phone ? codes : [] };
+}
+async function ask2(gateway, apiKey) {
+  const response = await fetch(`${gateway}/v1/auth/oauth/ledvery/native-sign-in`, {
+    headers: { accept: "application/json", "x-api-key": apiKey },
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(TIMEOUT_MS2)
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const answer = readLedveryNativeSignIn(await response.json());
+  if (!answer) throw new Error("unreadable answer");
+  return answer;
+}
+async function getLedveryNativeSignIn(options = {}) {
+  const apiKey = options.client?.apiKey ?? process.env.SCALEMULE_API_KEY;
+  let gateway;
+  try {
+    if (!apiKey) throw new Error("Missing SCALEMULE_API_KEY");
+    gateway = resolveGatewayUrl({ ...options.client, apiKey }).replace(/\/+$/, "");
+  } catch (error3) {
+    if (!reported2.has("config")) {
+      reported2.add("config");
+      console.warn(`[scalemule] In-card sign-in is off: ${error3 instanceof Error ? error3.message : "no gateway"}.`);
+    }
+    return off();
+  }
+  const key = gateway;
+  const now = Date.now();
+  const known = kept2.get(key);
+  if (known && known.until > now) return { ...await known.answer };
+  const answer = ask2(gateway, apiKey).then(
+    (value) => {
+      reported2.delete(key);
+      return value;
+    },
+    (error3) => {
+      if (!reported2.has(key)) {
+        reported2.add(key);
+        console.warn(
+          `[scalemule] In-card sign-in settings are unavailable (${error3 instanceof Error ? error3.message : "error"}); the card sends email to Ledvery. Reported once until Auth answers.`
+        );
+      }
+      return off();
+    }
+  );
+  kept2.set(key, { until: now + KEEP_MS2, answer });
+  return { ...await answer };
+}
+
+// src/ledvery-preferences.ts
+var LAST = "__Host-sm-ledvery-last";
+var MONTH = 30 * 86400;
+function lastMethodCookie(value) {
+  if (value !== "phone" && value !== "passkey" && !LEDVERY_SIGN_IN_METHODS.some((method) => method === value)) return;
+  return LAST + "=" + value + "; Path=/; Secure; SameSite=Lax; Max-Age=" + MONTH;
+}
+
+// src/server/ledvery-sign-in.ts
+var DEFAULT_PROVIDERS = {
+  google: "google",
+  apple: "apple_web",
+  email: "scalemule_consumer"
+};
+var UPSTREAMS = ["google", "scalemule_consumer", "apple_web", "facebook"];
+var FLOW_SECONDS = 600;
+var UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+var VISITOR_ID = /^[A-Za-z0-9_-]{8,128}$/;
+function readCookie(request, name) {
+  const header = request.headers.get("cookie");
+  if (!header) return void 0;
+  for (const part of header.split(";")) {
+    const at = part.indexOf("=");
+    if (at < 0 || part.slice(0, at).trim() !== name) continue;
+    try {
+      return decodeURIComponent(part.slice(at + 1).trim());
+    } catch {
+      return void 0;
+    }
+  }
+  return void 0;
+}
+function sameText(a, b) {
+  if (a.length !== b.length) return false;
+  let difference = 0;
+  for (let i = 0; i < a.length; i++) difference |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return difference === 0;
+}
+function ledveryLinkPending(cookieStore) {
+  if (cookieStore.has("__Host-sm-ledvery-link")) return true;
+  return process.env.NODE_ENV !== "production" && cookieStore.has("sm-ledvery-link");
+}
+function createLedverySignInRoutes(config) {
+  const origin = new URL(config.origin).origin;
+  const secure = origin.startsWith("https://");
+  const basePath = (config.basePath ?? "/api/auth/ledvery").replace(/\/+$/, "");
+  const signInPath = config.signInPath ?? "/sign-in";
+  const defaultReturn = config.defaultReturn ?? "/";
+  const issuer = new URL(config.issuer ?? process.env.SCALEMULE_LEDVERY_ISSUER ?? "https://api.ledvery.com").origin;
+  const callbackPath = config.callbackPath ?? basePath + "/callback";
+  const linkPath = config.linkPath ?? signInPath;
+  for (const path of [callbackPath, ...config.linkPath === void 0 ? [] : [linkPath]]) {
+    if (!/^\/(?!\/)[a-zA-Z0-9._~/-]+$/.test(path) || new URL(path, origin).pathname !== path)
+      throw new Error("Ledvery requires a same-origin path");
+  }
+  const callback = origin + callbackPath;
+  const providers = config.providers ?? (config.discoverMethods ? { ...DEFAULT_PROVIDERS, facebook: "facebook" } : DEFAULT_PROVIDERS);
+  for (const [name, upstream] of Object.entries(providers)) {
+    if (!UPSTREAMS.includes(upstream)) throw new Error(`Unknown Ledvery upstream for "${name}": ${upstream}`);
+  }
+  const firstProvider = Object.keys(providers)[0];
+  const prefix = secure ? "__Host-sm-ledvery-" : "sm-ledvery-";
+  const STATE = prefix + "state";
+  const NEXT = prefix + "return";
+  const LINK = prefix + "link";
+  const PROVIDER = prefix + "provider";
+  const VISITOR = prefix + "visitor";
+  const FRESH = prefix + "fresh";
+  const FLOW = [STATE, NEXT, LINK, PROVIDER, VISITOR, FRESH];
+  const returnTo = (value) => {
+    const chosen = config.returnTo ? config.returnTo(value) : validateSafeRedirect(value, { defaultPath: defaultReturn });
+    try {
+      const target = new URL(chosen, origin);
+      if (target.origin === origin && !target.pathname.startsWith("//")) {
+        return target.pathname + target.search + target.hash;
+      }
+    } catch {
+    }
+    return defaultReturn;
+  };
+  function fromThisApplication(request) {
+    const site = request.headers.get("sec-fetch-site");
+    if (site) return site === "same-origin";
+    const referer = request.headers.get("referer");
+    if (!referer) return false;
+    try {
+      return new URL(referer).origin === origin;
+    } catch {
+      return false;
+    }
+  }
+  function flowCookie(name, value, maxAge = FLOW_SECONDS) {
+    return `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
+  }
+  function privateHeaders(headers3) {
+    headers3.set("Cache-Control", "private, no-store");
+    headers3.set("Referrer-Policy", "no-referrer");
+    return headers3;
+  }
+  function clearFlow(headers3) {
+    for (const name of FLOW) headers3.append("Set-Cookie", flowCookie(name, "", 0));
+    return privateHeaders(headers3);
+  }
+  function redirect(location, headers3 = new Headers()) {
+    headers3.set("Location", typeof location === "string" ? new URL(location, origin).toString() : location.toString());
+    return new Response(null, { status: 303, headers: headers3 });
+  }
+  function fail(code, next) {
+    const target = new URL(signInPath, origin);
+    target.search = new URLSearchParams({ error: code, next }).toString();
+    return redirect(target, clearFlow(new Headers()));
+  }
+  function json2(body, status, headers3 = new Headers()) {
+    headers3.set("Content-Type", "application/json");
+    return new Response(JSON.stringify(body), { status, headers: privateHeaders(headers3) });
+  }
+  function apiKey() {
+    const key = config.client?.apiKey ?? process.env.SCALEMULE_API_KEY;
+    if (!key) throw new Error("Missing SCALEMULE_API_KEY");
+    return key;
+  }
+  function gateway() {
+    return resolveGatewayUrl({ ...config.client}).replace(/\/+$/, "");
+  }
+  async function auth(request, path, body, visitor) {
+    const context = extractClientContext(request, config.clientContext);
+    if (!context.anonymousId && visitor) context.anonymousId = visitor;
+    const response = await fetch(`${gateway()}/v1/auth/oauth/ledvery/${path}`, {
+      method: body ? "POST" : "GET",
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(2e4),
+      headers: { ...buildClientContextHeaders(context), "x-api-key": apiKey(), "content-type": "application/json" },
+      body: body ? JSON.stringify(body) : void 0
+    });
+    const result = await response.json().catch(() => ({}));
+    return { response, result };
+  }
+  function sessionCookies(data) {
+    if (!data?.session_token || !data.user?.id || !UUID.test(data.user.id)) return null;
+    const session = withSession(
+      { session_token: data.session_token, user: { id: data.user.id } },
+      {},
+      { secure, sameSite: "lax", ...config.cookies }
+    );
+    return session.headers.getSetCookie();
+  }
+  async function signedIn(data, provider, request, headers3) {
+    const hint = lastMethodCookie(provider);
+    if (hint) headers3.append("Set-Cookie", hint);
+    if (!config.onSignedIn || !data?.user?.id) return;
+    try {
+      const extra = await config.onSignedIn(
+        { userId: data.user.id, isNewUser: data.is_new_user === true, isNewLink: data.is_new_link === true, provider },
+        request
+      );
+      for (const cookie of (extra && Array.isArray(extra.cookies) ? extra.cookies : []).slice(0, 8)) {
+        if (typeof cookie !== "string" || cookie.length > 4096 || /[\r\n]/.test(cookie)) continue;
+        const name = cookie.slice(0, Math.max(0, cookie.indexOf("="))).trim();
+        if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(name) || name.startsWith("sm_") || FLOW.includes(name)) continue;
+        headers3.append("Set-Cookie", cookie);
+      }
+    } catch {
+    }
+  }
+  async function hasActiveAccount(request) {
+    const session = readCookie(request, SESSION_COOKIE_NAME);
+    if (!session) return false;
+    const response = await fetch(`${gateway()}/v1/auth/me`, {
+      headers: { "x-api-key": apiKey(), authorization: "Bearer " + session },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(1e4)
+    });
+    if (response.status === 401) return false;
+    if (!response.ok) throw new Error("Current account lookup failed");
+    return true;
+  }
+  const GET = async (request, context) => {
+    const { action } = await context.params;
+    if (action === "methods" && config.discoverMethods) {
+      const [available, inCard] = await Promise.all([
+        getLedverySignInMethods({ clientId: config.clientId, issuer }),
+        getLedveryNativeSignIn({ client: config.client })
+      ]);
+      const methods = available.filter((method) => Object.prototype.hasOwnProperty.call(providers, method));
+      return json2({ methods, inCard }, 200);
+    }
+    if (action !== "start" && action !== "callback") return new Response(null, { status: 404 });
+    const query = new URL(request.url).searchParams;
+    const next = returnTo(action === "start" ? query.get("next") : readCookie(request, NEXT));
+    try {
+      if (await hasActiveAccount(request)) return redirect(next, clearFlow(new Headers()));
+      if (action === "start") {
+        const provider = query.get("provider") ?? firstProvider;
+        const upstream = Object.prototype.hasOwnProperty.call(providers, provider) ? providers[provider] : void 0;
+        if (!upstream) return fail("unavailable", next);
+        const fresh = query.get("fresh") === "1";
+        const { response: response2, result: result2 } = await auth(
+          request,
+          "authorize?" + new URLSearchParams({ redirect_uri: callback, upstream, ...fresh ? { prompt: "login" } : {} })
+        );
+        const { url, state: state2 } = result2.data ?? {};
+        if (!response2.ok || !url || !state2 || state2.length > 1024) return fail("unavailable", next);
+        let address;
+        try {
+          address = new URL(url);
+        } catch {
+          return fail("unavailable", next);
+        }
+        if (address.origin !== issuer || address.pathname !== "/authorize" || address.username || address.password || address.searchParams.get("state") !== state2 || address.searchParams.get("redirect_uri") !== callback || address.searchParams.get("client_id") !== config.clientId || address.searchParams.getAll("upstream").join() !== upstream) {
+          return fail("unavailable", next);
+        }
+        const headers4 = clearFlow(new Headers());
+        headers4.append("Set-Cookie", flowCookie(STATE, state2));
+        headers4.append("Set-Cookie", flowCookie(NEXT, next));
+        headers4.append("Set-Cookie", flowCookie(PROVIDER, provider));
+        const named = fromThisApplication(request) ? query.get("visitor") ?? request.headers.get("x-anonymous-id") : null;
+        const visitor2 = named && VISITOR_ID.test(named) ? named : readCookie(request, VISITOR);
+        if (visitor2 && VISITOR_ID.test(visitor2)) headers4.append("Set-Cookie", flowCookie(VISITOR, visitor2));
+        if (fresh) headers4.append("Set-Cookie", flowCookie(FRESH, "1"));
+        return redirect(address, headers4);
+      }
+      const stored = readCookie(request, STATE);
+      const state = query.get("state");
+      if (!state || !stored || state.length > 1024 || !sameText(state, stored)) return fail("expired", next);
+      if (query.has("error")) return fail("cancelled", next);
+      const code = query.get("code");
+      if (!code || code.length > 4096) return fail("expired", next);
+      const visitor = readCookie(request, VISITOR);
+      const { response, result } = await auth(
+        request,
+        "callback?" + new URLSearchParams({ code, state }),
+        void 0,
+        visitor && VISITOR_ID.test(visitor) ? visitor : void 0
+      );
+      const challenge = result.data?.challenge_id;
+      if (response.status === 409 && result.error?.code === "LINK_REQUIRED" && challenge && UUID.test(challenge)) {
+        const methods = Array.isArray(result.data?.methods) ? result.data.methods : [];
+        const provider = readCookie(request, PROVIDER);
+        if (methods.includes("sign_in_again") && readCookie(request, FRESH) !== "1" && provider && Object.prototype.hasOwnProperty.call(providers, provider)) {
+          const again = new URL(basePath + "/start", origin);
+          again.search = new URLSearchParams({ provider, next, fresh: "1" }).toString();
+          const headers5 = clearFlow(new Headers());
+          if (visitor && VISITOR_ID.test(visitor)) headers5.append("Set-Cookie", flowCookie(VISITOR, visitor));
+          return redirect(again, headers5);
+        }
+        const target = new URL(linkPath, origin);
+        target.search = new URLSearchParams({ link: "1" }).toString();
+        const headers4 = clearFlow(new Headers());
+        headers4.append("Set-Cookie", flowCookie(LINK, challenge));
+        headers4.append("Set-Cookie", flowCookie(NEXT, next));
+        return redirect(target, headers4);
+      }
+      if (result.error?.code === "MFA_REQUIRED" || result.error?.code === "MFA_SETUP_REQUIRED") {
+        return fail("mfa_required", next);
+      }
+      if (!response.ok || result.success === false) return fail("denied", next);
+      const cookies4 = sessionCookies(result.data);
+      if (!cookies4) return fail("unavailable", next);
+      const headers3 = clearFlow(new Headers());
+      for (const cookie of cookies4) headers3.append("Set-Cookie", cookie);
+      await signedIn(result.data, readCookie(request, PROVIDER), request, headers3);
+      return redirect(next, headers3);
+    } catch {
+      return fail("unavailable", next);
+    }
+  };
+  function fromOwnPage(request) {
+    return request.headers.get("origin") === origin && request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() === "application/json";
+  }
+  function refusal(result, status, fallback) {
+    const code = typeof result.error?.code === "string" && result.error.code.length <= 64 ? result.error.code : fallback;
+    const message = status >= 400 && status < 500 && typeof result.error?.message === "string" && result.error.message.length <= 300 ? result.error.message : void 0;
+    return json2({ success: false, error: message ? { code, message } : { code } }, status >= 400 && status < 600 ? status : 502);
+  }
+  const NATIVE = {
+    "email-start": { path: "email-native/start", field: "email", finish: false },
+    "email-finish": { path: "email-native/finish", field: "email", finish: true },
+    "phone-start": { path: "phone-native/start", field: "phone", finish: false },
+    "phone-finish": { path: "phone-native/verify", field: "phone", finish: true }
+  };
+  async function native(request, action) {
+    const step = NATIVE[action];
+    const refuse = (code, status) => json2({ success: false, error: { code } }, status);
+    if (!fromOwnPage(request)) return refuse("FORBIDDEN", 403);
+    const input = await request.json().catch(() => null);
+    const text = (value, max) => typeof value === "string" && value.trim() && value.length <= max ? value.trim() : void 0;
+    const contact = text(input?.[step.field], step.field === "email" ? 320 : 40);
+    if (!contact) return refuse(step.field === "email" ? "EMAIL_INVALID" : "PHONE_NUMBER_INVALID", 400);
+    try {
+      if (!step.finish) {
+        const { response: response2, result: result2 } = await auth(request, step.path, { [step.field]: contact });
+        if (!response2.ok || result2.success === false) return refusal(result2, response2.status, "UNAVAILABLE");
+        const data = result2.data ?? {};
+        return json2(
+          {
+            success: true,
+            data: {
+              [step.field]: typeof data[step.field] === "string" ? data[step.field] : contact,
+              attempt_id: data.attempt_id,
+              resend_after_seconds: data.resend_after_seconds,
+              expires_in_seconds: data.expires_in_seconds
+            }
+          },
+          200
+        );
+      }
+      const code = text(input?.code, 16);
+      const attempt = text(input?.attempt_id, 64);
+      if (!code || !attempt) return refuse(step.field === "email" ? "EMAIL_CODE_INVALID" : "PHONE_CODE_INVALID", 400);
+      const next = returnTo(text(input?.next, 2048));
+      if (await hasActiveAccount(request)) return json2({ success: true, data: { next, is_new_user: false } }, 200);
+      const enrolled = config.enrolledPhoneOnly && step.field === "phone";
+      const { response, result } = await auth(request, enrolled ? "reader-methods" : step.path, {
+        [step.field]: contact,
+        code,
+        attempt_id: attempt,
+        ...enrolled ? { action: "phone_login" } : {}
+      });
+      if (response.status === 202 && result.error?.code === "MFA_REQUIRED" && config.onMfaRequired) {
+        return config.onMfaRequired(result.error.message ?? "", step.field);
+      }
+      const challenge = result.data?.challenge_id;
+      if (response.status === 409 && result.error?.code === "LINK_REQUIRED" && challenge && UUID.test(challenge)) {
+        const target = new URL(linkPath, origin);
+        target.search = new URLSearchParams({ link: "1" }).toString();
+        const headers4 = clearFlow(new Headers());
+        headers4.append("Set-Cookie", flowCookie(LINK, challenge));
+        headers4.append("Set-Cookie", flowCookie(NEXT, next));
+        return json2(
+          { success: false, error: { code: "LINK_REQUIRED" }, data: { redirect: target.pathname + target.search } },
+          409,
+          headers4
+        );
+      }
+      if (!response.ok || result.success === false) return refusal(result, response.status, "UNAVAILABLE");
+      const cookies4 = sessionCookies(result.data);
+      if (!cookies4) return refuse("UNAVAILABLE", 503);
+      const headers3 = clearFlow(new Headers());
+      for (const cookie of cookies4) headers3.append("Set-Cookie", cookie);
+      await signedIn(result.data, step.field, request, headers3);
+      return json2({ success: true, data: { next, is_new_user: result.data?.is_new_user === true } }, 200, headers3);
+    } catch {
+      return refuse("UNAVAILABLE", 503);
+    }
+  }
+  async function updateProfile(request, action) {
+    const refuse = (code, status) => json2({ success: false, error: { code } }, status);
+    if (!fromOwnPage(request)) return refuse("FORBIDDEN", 403);
+    const session = readCookie(request, SESSION_COOKIE_NAME);
+    if (!session) return refuse("UNAUTHORIZED", 401);
+    const input = await request.json().catch(() => null);
+    const phone = typeof input?.phone === "string" && input.phone.length <= 40 ? input.phone.trim() : void 0;
+    const fullName = typeof input?.full_name === "string" ? input.full_name.trim() : "";
+    if (action === "profile-name") {
+      if (!fullName || fullName.length > 100) return refuse("NAME_INVALID", 400);
+    } else if (phone === void 0) return refuse("PHONE_NUMBER_INVALID", 400);
+    try {
+      const response = await fetch(`${gateway()}/v1/auth/profile`, {
+        method: "PATCH",
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(1e4),
+        headers: {
+          ...buildClientContextHeaders(extractClientContext(request, config.clientContext)),
+          "x-api-key": apiKey(),
+          authorization: "Bearer " + session,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify(action === "profile-name" ? { full_name: fullName } : { phone })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.success === false) return refusal(result, response.status, "UNAVAILABLE");
+      if (action === "profile-name") return json2({ success: true, data: {} }, 200);
+      return json2({ success: true, data: { phone: typeof result.data?.phone === "string" ? result.data.phone : null } }, 200);
+    } catch {
+      return refuse("UNAVAILABLE", 503);
+    }
+  }
+  const POST = async (request, context) => {
+    const { action } = await context.params;
+    if (action && Object.prototype.hasOwnProperty.call(NATIVE, action)) return native(request, action);
+    if (action === "phone-number" || action === "profile-name") return updateProfile(request, action);
+    if (action !== "link") return new Response(null, { status: 404 });
+    const refuse = (code, status) => json2({ success: false, error: { code } }, status);
+    if (!fromOwnPage(request)) {
+      return refuse("FORBIDDEN", 403);
+    }
+    const challenge = readCookie(request, LINK);
+    if (!challenge || !UUID.test(challenge)) return refuse("LINK_EXPIRED", 400);
+    const input = await request.json().catch(() => null);
+    if (!input || typeof input.password !== "string" || !input.password || input.password.length > 1024) {
+      return refuse("INVALID_CREDENTIALS", 400);
+    }
+    const optional = (value) => typeof value === "string" && value.length <= 256 ? value : void 0;
+    try {
+      if (await hasActiveAccount(request)) return refuse("ACCOUNT_CHANGED", 409);
+      const { response, result } = await auth(request, "link", {
+        challenge_id: challenge,
+        password: input.password,
+        mfa_code: optional(input.mfa_code),
+        challenge_code: optional(input.challenge_code),
+        challenge_token: optional(input.challenge_token)
+      });
+      if (!response.ok || result.success === false) {
+        const code = result.error?.code ?? "LINK_FAILED";
+        if (code === "LOGIN_CHALLENGE_REQUIRED") {
+          let token;
+          try {
+            token = JSON.parse(result.error?.message ?? "{}").challenge_token;
+          } catch {
+            token = void 0;
+          }
+          if (typeof token === "string" && token.length <= 256) {
+            return json2({ success: false, code, challenge_token: token }, 409);
+          }
+        }
+        return refuse(code, response.ok ? 400 : response.status);
+      }
+      const cookies4 = sessionCookies(result.data);
+      if (!cookies4) return refuse("UNAVAILABLE", 503);
+      const headers3 = clearFlow(new Headers());
+      for (const cookie of cookies4) headers3.append("Set-Cookie", cookie);
+      await signedIn(result.data, void 0, request, headers3);
+      return json2({ success: true, data: { next: returnTo(readCookie(request, NEXT)) } }, 200, headers3);
+    } catch {
+      return refuse("UNAVAILABLE", 503);
+    }
+  };
+  return { GET, POST };
+}
+
 // src/server/push.ts
+var TOKEN_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+var MAX_BODY_BYTES2 = 64 * 1024;
 function errorResponse2(code, message, status) {
   return new Response(
     JSON.stringify({ success: false, error: { code, message } }),
-    { status, headers: { "Content-Type": "application/json" } }
+    { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } }
   );
 }
 function successResponse2(data, status = 200) {
   return new Response(
     JSON.stringify({ success: true, data }),
-    { status, headers: { "Content-Type": "application/json" } }
+    { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } }
   );
+}
+function resolvePushTarget(method, segments) {
+  if (!Array.isArray(segments) || segments.length === 0 || segments.length > 4) return null;
+  if (!segments.every(isSafePathSegment)) return null;
+  const s = segments;
+  const key = `${method} ${s.join("/")}`;
+  if (key === "GET settings/me") return { path: "settings/me", anonymous: true };
+  if (key === "POST register") return { path: "register", anonymous: true };
+  if (key === "GET preferences" || key === "PUT preferences") return { path: "preferences", anonymous: false };
+  if (s[0] === "tokens" && s[1] === "by-id" && s.length >= 3 && TOKEN_ID.test(s[2])) {
+    const id = encodeURIComponent(s[2]);
+    if (s.length === 3 && method === "DELETE") return { path: `tokens/by-id/${id}`, anonymous: true };
+    if (s.length === 4 && s[3] === "user" && (method === "PUT" || method === "DELETE")) {
+      return { path: `tokens/by-id/${id}/user`, anonymous: false };
+    }
+    if (s.length === 4 && s[3] === "notifications" && method === "PUT") {
+      return { path: `tokens/by-id/${id}/notifications`, anonymous: false };
+    }
+  }
+  return null;
+}
+async function readCappedBody(request, limit) {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (; ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let offset = 0;
+  for (const c of chunks) {
+    all.set(c, offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+function defaultPublishableKey() {
+  return typeof process !== "undefined" ? process.env?.NEXT_PUBLIC_SCALEMULE_PUBLISHABLE_KEY : void 0;
 }
 function createPushRoutes(config) {
   const { apiKey, gatewayUrl, csrf = true } = config;
-  async function proxyToGateway(request, method, subPath) {
-    const targetUrl = `${gatewayUrl}/v1/communication/push/${subPath}`;
-    const headers3 = {
-      "x-api-key": apiKey
-    };
-    const session = getSessionFromRequest(request);
-    if (session?.sessionToken) {
-      headers3["Authorization"] = `Bearer ${session.sessionToken}`;
+  const doFetch = config.fetch ?? ((...args) => globalThis.fetch(...args));
+  const gateway = gatewayUrl.replace(/\/+$/, "");
+  async function handle(request, method, context) {
+    let segments;
+    try {
+      segments = (await context?.params)?.action;
+    } catch {
+      return errorResponse2("NOT_FOUND", "Not found", 404);
     }
-    const clientContext = extractClientContext(
-      request
-    );
-    const contextHeaders = buildClientContextHeaders(clientContext);
-    Object.assign(headers3, contextHeaders);
-    const workspaceId = request.headers.get("x-sm-workspace-id");
-    if (workspaceId) {
-      headers3["x-sm-workspace-id"] = workspaceId;
-    }
-    const fetchOptions = {
-      method,
-      headers: headers3
-    };
-    if (method !== "GET" && method !== "DELETE") {
-      try {
-        const body = await request.text();
-        if (body) {
-          headers3["Content-Type"] = "application/json";
-          fetchOptions.body = body;
-        }
-      } catch {
+    const target = resolvePushTarget(method, segments);
+    if (!target) return errorResponse2("NOT_FOUND", "Not found", 404);
+    if (method !== "GET") {
+      if (!isSameOriginRequest(request)) {
+        return errorResponse2("CSRF_ERROR", "Cross-site request refused", 403);
+      }
+      if (csrf) {
+        const csrfError = validateCSRFToken(request);
+        if (csrfError) return errorResponse2("CSRF_ERROR", "CSRF validation failed", 403);
       }
     }
-    const response = await fetch(targetUrl, fetchOptions);
-    if (response.status === 204) {
-      return successResponse2(null);
+    const headers3 = {};
+    const session = getSessionFromRequest(request);
+    if (session?.sessionToken) {
+      headers3["x-api-key"] = apiKey;
+      headers3["Authorization"] = `Bearer ${session.sessionToken}`;
+    } else {
+      if (!target.anonymous) return errorResponse2("UNAUTHORIZED", "Authentication required", 401);
+      const publishableKey = config.publishableKey ?? defaultPublishableKey();
+      if (!publishableKey || !publishableKey.startsWith("sm_pb_")) {
+        return errorResponse2("UNAUTHORIZED", "Authentication required", 401);
+      }
+      headers3["x-api-key"] = publishableKey;
+      const origin = request.headers.get("origin");
+      if (origin) headers3["origin"] = origin;
     }
+    Object.assign(
+      headers3,
+      buildClientContextHeaders(
+        extractClientContext(request)
+      )
+    );
+    const init = { method, headers: headers3, redirect: "manual", cache: "no-store" };
+    if (method === "POST" || method === "PUT") {
+      const declared = Number(request.headers.get("content-length") ?? "0");
+      if (declared > MAX_BODY_BYTES2) return errorResponse2("PAYLOAD_TOO_LARGE", "Request body too large", 413);
+      const body = await readCappedBody(request, MAX_BODY_BYTES2);
+      if (body === null) return errorResponse2("PAYLOAD_TOO_LARGE", "Request body too large", 413);
+      if (body) {
+        headers3["Content-Type"] = "application/json";
+        init.body = body;
+      }
+    }
+    let response;
+    try {
+      response = await doFetch(`${gateway}/v1/communication/push/${target.path}`, init);
+    } catch {
+      return errorResponse2("UPSTREAM_UNAVAILABLE", "Push service unavailable", 502);
+    }
+    if (response.status >= 300 && response.status < 400) {
+      return errorResponse2("UPSTREAM_REDIRECT", "Unexpected upstream redirect", 502);
+    }
+    if (response.status === 204) return successResponse2(null);
     const contentType = response.headers.get("content-type") || "";
     if (contentType.includes("application/json")) {
-      const json2 = await response.json();
+      let json2;
+      try {
+        json2 = await response.json();
+      } catch {
+        return errorResponse2("PUSH_ERROR", "Invalid upstream response", 502);
+      }
       if (response.ok) {
         return new Response(JSON.stringify(json2), {
           status: response.status,
-          headers: { "Content-Type": "application/json" }
+          headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
         });
-      } else {
-        const errMsg = json2?.error?.message || json2?.message || "Request failed";
-        const errCode = json2?.error?.code || json2?.code || "PUSH_ERROR";
-        return errorResponse2(errCode, errMsg, response.status);
       }
+      const errMsg = json2?.error?.message || json2?.message || "Request failed";
+      const errCode = json2?.error?.code || json2?.code || "PUSH_ERROR";
+      return errorResponse2(errCode, errMsg, response.status);
     }
     const text = await response.text();
-    if (response.ok) {
-      return successResponse2(text);
-    }
-    return errorResponse2("PUSH_ERROR", text || "Request failed", response.status);
+    if (response.ok) return successResponse2(text);
+    return errorResponse2("PUSH_ERROR", "Request failed", response.status);
   }
-  function extractSubPath(params) {
-    return (params.action || []).join("/");
+  function wrap(method) {
+    return async (request, context) => {
+      try {
+        return await handle(request, method, context);
+      } catch {
+        return errorResponse2("INTERNAL_ERROR", "Internal error", 500);
+      }
+    };
+  }
+  return { GET: wrap("GET"), POST: wrap("POST"), PUT: wrap("PUT"), DELETE: wrap("DELETE") };
+}
+var RUN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+var MAX_BODY_BYTES3 = 1048576;
+var IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,200}$/;
+var OPERATION_KEY = /^[a-z0-9_-]{1,100}$/;
+function errorResponse3(code, message, status) {
+  return new Response(JSON.stringify({ success: false, error: { code, message } }), {
+    status,
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
+  });
+}
+function resolveAiTarget(method, segments) {
+  if (segments[0] === "operations") {
+    if (segments.length === 1) return method === "GET" ? { kind: "operations" } : null;
+    const operation = segments[1];
+    if (!operation || !OPERATION_KEY.test(operation) || segments.length !== 3) return null;
+    if (segments[2] === "preference" && (method === "PUT" || method === "DELETE")) return { kind: "preference", method, operation };
+    if (segments[2] === "settings" && (method === "GET" || method === "PUT")) return { kind: "settings", method, operation };
+    return null;
+  }
+  if (segments[0] !== "runs") return null;
+  if (segments.length === 1) return method === "POST" ? { kind: "create" } : null;
+  const runId = segments[1];
+  if (!runId || !RUN_ID.test(runId)) return null;
+  if (segments.length === 2) return method === "GET" ? { kind: "get", runId } : null;
+  if (segments.length === 3 && segments[2] === "events" && method === "GET") return { kind: "events", runId };
+  if (segments.length === 3 && segments[2] === "cancel" && method === "POST") return { kind: "cancel", runId };
+  return null;
+}
+function hasSessionCookie(request) {
+  const cookieHeader = request.headers.get("cookie") ?? "";
+  return cookieHeader.split(";").some((part) => {
+    const [name, ...rest] = part.trim().split("=");
+    return name === SESSION_COOKIE_NAME && rest.join("=").length > 0;
+  });
+}
+function csrfRequestView(request) {
+  const maybe = request;
+  if (maybe.cookies && typeof maybe.cookies.get === "function") {
+    return request;
+  }
+  const jar = /* @__PURE__ */ new Map();
+  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+    const [name, ...rest] = part.trim().split("=");
+    if (name) jar.set(name, decodeURIComponent(rest.join("=")));
+  }
+  return {
+    headers: request.headers,
+    cookies: { get: (name) => jar.has(name) ? { value: jar.get(name) } : void 0 }
+  };
+}
+async function resolveAccount(config, request, session) {
+  if (typeof config.accountId === "function") {
+    const value = await config.accountId(request, session);
+    return value ? String(value) : null;
+  }
+  return config.accountId ?? null;
+}
+function createAiRoutes(config) {
+  const { apiKey, gatewayUrl, csrf = true } = config;
+  const fetcher = config.fetch ?? globalThis.fetch;
+  if (!apiKey) throw new Error("createAiRoutes: apiKey is required");
+  if (!gatewayUrl) throw new Error("createAiRoutes: gatewayUrl is required");
+  const base = gatewayUrl.replace(/\/+$/, "");
+  async function readJsonBody(request) {
+    const declared = Number(request.headers.get("content-length") ?? "0");
+    if (Number.isFinite(declared) && declared > MAX_BODY_BYTES3) {
+      return { error: errorResponse3("INPUT_INVALID", "Request body too large", 413) };
+    }
+    const body = await request.text();
+    if (new TextEncoder().encode(body).byteLength > MAX_BODY_BYTES3) {
+      return { error: errorResponse3("INPUT_INVALID", "Request body too large", 413) };
+    }
+    if (!body) return { error: errorResponse3("INPUT_INVALID", "A JSON body is required", 400) };
+    return { body };
+  }
+  async function proxy(request, method, segments) {
+    const target = resolveAiTarget(method, segments);
+    if (!target) return errorResponse3("NOT_FOUND", "Unknown AI route", 404);
+    if (!hasSessionCookie(request)) {
+      return errorResponse3("SESSION_REQUIRED", "Sign in to use AI features", 401);
+    }
+    const session = getSessionFromRequest(request);
+    if (!session?.sessionToken) {
+      return errorResponse3("SESSION_REQUIRED", "Sign in to use AI features", 401);
+    }
+    const headers3 = {
+      "x-api-key": apiKey,
+      authorization: `Bearer ${session.sessionToken}`,
+      accept: target.kind === "events" ? "text/event-stream" : "application/json"
+    };
+    Object.assign(
+      headers3,
+      buildClientContextHeaders(
+        extractClientContext(request)
+      )
+    );
+    const accountId = await resolveAccount(config, request, session);
+    if (accountId) headers3["x-requested-account-id"] = accountId;
+    let path;
+    const init = { method, headers: headers3, redirect: "error", signal: request.signal };
+    switch (target.kind) {
+      case "create": {
+        const key = request.headers.get("x-idempotency-key")?.trim() ?? "";
+        if (!IDEMPOTENCY_KEY.test(key)) {
+          return errorResponse3(
+            "IDEMPOTENCY_KEY_REQUIRED",
+            "Send an x-idempotency-key header generated before the first attempt",
+            400
+          );
+        }
+        headers3["x-idempotency-key"] = key;
+        const read = await readJsonBody(request);
+        if ("error" in read) return read.error;
+        headers3["content-type"] = "application/json";
+        init.body = read.body;
+        path = "/v1/ai/runs";
+        break;
+      }
+      case "operations":
+        path = "/v1/ai/operations";
+        break;
+      case "preference": {
+        if (target.method === "PUT") {
+          const read = await readJsonBody(request);
+          if ("error" in read) return read.error;
+          headers3["content-type"] = "application/json";
+          init.body = read.body;
+        }
+        path = `/v1/ai/operations/${encodeURIComponent(target.operation)}/preference`;
+        break;
+      }
+      case "settings": {
+        if (target.method === "PUT") {
+          const read = await readJsonBody(request);
+          if ("error" in read) return read.error;
+          headers3["content-type"] = "application/json";
+          init.body = read.body;
+        }
+        path = `/v1/ai/operations/${encodeURIComponent(target.operation)}/settings`;
+        break;
+      }
+      case "get":
+        path = `/v1/ai/runs/${encodeURIComponent(target.runId)}`;
+        break;
+      case "cancel":
+        path = `/v1/ai/runs/${encodeURIComponent(target.runId)}/cancel`;
+        break;
+      case "events": {
+        const lastEventId = request.headers.get("last-event-id")?.trim();
+        if (lastEventId && /^\d{1,10}$/.test(lastEventId)) headers3["last-event-id"] = lastEventId;
+        const after = new URL(request.url).searchParams.get("after");
+        path = `/v1/ai/runs/${encodeURIComponent(target.runId)}/events${after && /^\d{1,10}$/.test(after) ? `?after=${after}` : ""}`;
+        break;
+      }
+    }
+    let upstream;
+    try {
+      upstream = await fetcher(`${base}${path}`, init);
+    } catch (error3) {
+      if (request.signal?.aborted) return new Response(null, { status: 499 });
+      return errorResponse3("UPSTREAM_UNAVAILABLE", `AI facade unreachable: ${String(error3)}`, 502);
+    }
+    if (target.kind === "events" && upstream.ok && upstream.body) {
+      return new Response(upstream.body, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          "X-Accel-Buffering": "no"
+        }
+      });
+    }
+    const text = await upstream.text();
+    const responseHeaders = {
+      "Content-Type": upstream.headers.get("content-type") || "application/json",
+      "Cache-Control": "no-store"
+    };
+    const requestId = upstream.headers.get("x-request-id");
+    if (requestId) responseHeaders["x-request-id"] = requestId;
+    const retryAfter = upstream.headers.get("retry-after");
+    if (retryAfter) responseHeaders["Retry-After"] = retryAfter;
+    return new Response(text, { status: upstream.status, headers: responseHeaders });
+  }
+  async function segmentsOf(context) {
+    const params = await context?.params;
+    return params?.action ?? [];
   }
   const GET = async (request, context) => {
     try {
-      const params = await context?.params;
-      const subPath = extractSubPath(params || {});
-      return proxyToGateway(request, "GET", subPath);
-    } catch (e) {
-      return errorResponse2("INTERNAL_ERROR", String(e), 500);
+      return await proxy(request, "GET", await segmentsOf(context));
+    } catch (error3) {
+      return errorResponse3("INTERNAL_ERROR", String(error3), 500);
     }
   };
-  const POST = async (request, context) => {
-    if (csrf) {
-      const csrfError = validateCSRFToken(request);
-      if (csrfError) {
-        return errorResponse2("CSRF_ERROR", "CSRF validation failed", 403);
+  function mutating(method) {
+    return async (request, context) => {
+      if (csrf) {
+        const csrfError = validateCSRFToken(csrfRequestView(request));
+        if (csrfError) return errorResponse3("CSRF_ERROR", "CSRF validation failed", 403);
       }
-    }
-    try {
-      const params = await context?.params;
-      const subPath = extractSubPath(params || {});
-      return proxyToGateway(request, "POST", subPath);
-    } catch (e) {
-      return errorResponse2("INTERNAL_ERROR", String(e), 500);
-    }
-  };
-  const PUT = async (request, context) => {
-    if (csrf) {
-      const csrfError = validateCSRFToken(request);
-      if (csrfError) {
-        return errorResponse2("CSRF_ERROR", "CSRF validation failed", 403);
+      try {
+        return await proxy(request, method, await segmentsOf(context));
+      } catch (error3) {
+        return errorResponse3("INTERNAL_ERROR", String(error3), 500);
       }
-    }
-    try {
-      const params = await context?.params;
-      const subPath = extractSubPath(params || {});
-      return proxyToGateway(request, "PUT", subPath);
-    } catch (e) {
-      return errorResponse2("INTERNAL_ERROR", String(e), 500);
-    }
-  };
-  const DELETE = async (request, context) => {
-    if (csrf) {
-      const csrfError = validateCSRFToken(request);
-      if (csrfError) {
-        return errorResponse2("CSRF_ERROR", "CSRF validation failed", 403);
-      }
-    }
-    try {
-      const params = await context?.params;
-      const subPath = extractSubPath(params || {});
-      return proxyToGateway(request, "DELETE", subPath);
-    } catch (e) {
-      return errorResponse2("INTERNAL_ERROR", String(e), 500);
-    }
-  };
-  return { GET, POST, PUT, DELETE };
+    };
+  }
+  return { GET, POST: mutating("POST"), PUT: mutating("PUT"), DELETE: mutating("DELETE") };
+}
+function createServiceAiClient(config) {
+  if (!config.apiKey) throw new Error("createServiceAiClient: apiKey is required");
+  const transport = config.transport ?? createFetchTransport({
+    baseUrl: config.gatewayUrl,
+    fetch: config.fetch,
+    headers: () => ({ "x-api-key": config.apiKey })
+  });
+  return new ScaleMuleAi({ transport, accountId: config.accountId });
 }
 
 // src/server/notifications.ts
+var NOTIFICATION_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+var LIST_QUERY_PARAMS = ["unread_only", "kind", "since", "limit", "cursor"];
+var MAX_BODY_BYTES4 = 16 * 1024;
+function errorResponse4(code, message, status) {
+  return new Response(JSON.stringify({ success: false, error: { code, message } }), {
+    status,
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
+  });
+}
+function resolveNotificationTarget(method, segments) {
+  const s = segments === void 0 ? [] : segments;
+  if (!Array.isArray(s) || s.length > 2) return null;
+  if (!s.every(isSafePathSegment)) return null;
+  if (method === "GET") {
+    if (s.length === 0) return "";
+    if (s.length === 1 && s[0] === "unread-count") return "/unread-count";
+    return null;
+  }
+  if (method === "PATCH") {
+    if (s.length === 1 && s[0] === "read-all") return "/read-all";
+    if (s.length === 2 && s[1] === "read" && NOTIFICATION_ID.test(s[0])) return `/${encodeURIComponent(s[0])}/read`;
+    return null;
+  }
+  if (method === "DELETE") {
+    if (s.length === 1 && s[0] !== "read-all" && s[0] !== "unread-count" && NOTIFICATION_ID.test(s[0])) {
+      return `/${encodeURIComponent(s[0])}`;
+    }
+    return null;
+  }
+  return null;
+}
+function listQuery(requestUrl) {
+  const incoming = new URL(requestUrl).searchParams;
+  const out = new URLSearchParams();
+  for (const name of LIST_QUERY_PARAMS) {
+    const value = incoming.get(name);
+    if (value !== null && value.length <= 256) out.set(name, value);
+  }
+  const query = out.toString();
+  return query ? `?${query}` : "";
+}
+async function readCappedBody2(request, limit) {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (; ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let offset = 0;
+  for (const c of chunks) {
+    all.set(c, offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
 function createNotificationRoutes(config) {
   const { apiKey, gatewayUrl } = config;
-  async function proxyToGateway(request, method, subPath) {
-    const targetUrl = `${gatewayUrl}/v1/notifications/${subPath}`;
+  const doFetch = config.fetch ?? ((...args) => globalThis.fetch(...args));
+  const gateway = gatewayUrl.replace(/\/+$/, "");
+  async function handle(request, method, context) {
+    let segments;
+    try {
+      segments = (await context?.params)?.action;
+    } catch {
+      return errorResponse4("NOT_FOUND", "Not found", 404);
+    }
+    const path = resolveNotificationTarget(method, segments);
+    if (path === null) return errorResponse4("NOT_FOUND", "Not found", 404);
+    if (method !== "GET" && !isSameOriginRequest(request)) {
+      return errorResponse4("CSRF_ERROR", "Cross-site request refused", 403);
+    }
+    const session = getSessionFromRequest(request);
+    if (!session?.sessionToken) return errorResponse4("UNAUTHORIZED", "Authentication required", 401);
     const headers3 = {
       "x-api-key": apiKey,
+      Authorization: `Bearer ${session.sessionToken}`,
       "Content-Type": "application/json"
     };
-    const session = getSessionFromRequest(request);
-    if (session?.sessionToken) {
-      headers3["Authorization"] = `Bearer ${session.sessionToken}`;
-    }
-    const clientContext = extractClientContext(
-      request
+    Object.assign(
+      headers3,
+      buildClientContextHeaders(
+        extractClientContext(request)
+      )
     );
-    const contextHeaders = buildClientContextHeaders(clientContext);
-    Object.assign(headers3, contextHeaders);
-    const workspaceId = request.headers.get("x-sm-workspace-id");
-    if (workspaceId) {
-      headers3["x-sm-workspace-id"] = workspaceId;
-    }
-    const fetchOptions = {
-      method,
-      headers: headers3
-    };
+    const init = { method, headers: headers3, redirect: "manual", cache: "no-store" };
     if (method === "PATCH") {
-      try {
-        const body = await request.text();
-        if (body) {
-          fetchOptions.body = body;
-        }
-      } catch {
-      }
+      const body = await readCappedBody2(request, MAX_BODY_BYTES4);
+      if (body === null) return errorResponse4("PAYLOAD_TOO_LARGE", "Request body too large", 413);
+      if (body) init.body = body;
     }
-    let targetUrlWithQuery = targetUrl;
-    if (method === "GET") {
-      const url = new URL(request.url);
-      if (url.search) {
-        targetUrlWithQuery = `${targetUrl}${url.search}`;
-      }
+    const query = method === "GET" && path === "" ? listQuery(request.url) : "";
+    let response;
+    try {
+      response = await doFetch(`${gateway}/v1/notifications${path}${query}`, init);
+    } catch {
+      return errorResponse4("UPSTREAM_UNAVAILABLE", "Notification service unavailable", 502);
     }
-    const response = await fetch(targetUrlWithQuery, fetchOptions);
-    const responseBody = await response.text();
-    return new Response(responseBody, {
+    if (response.status >= 300 && response.status < 400) {
+      return errorResponse4("UPSTREAM_REDIRECT", "Unexpected upstream redirect", 502);
+    }
+    if ([204, 205, 304].includes(response.status)) {
+      return new Response(null, { status: response.status, headers: { "Cache-Control": "no-store" } });
+    }
+    return new Response(await response.text(), {
       status: response.status,
-      headers: { "Content-Type": "application/json" }
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
     });
   }
-  const GET = async (request, context) => {
-    const params = await context.params;
-    const subPath = params.action?.join("/") || "";
-    return proxyToGateway(request, "GET", subPath);
-  };
-  const PATCH = async (request, context) => {
-    const params = await context.params;
-    const subPath = params.action?.join("/") || "";
-    return proxyToGateway(request, "PATCH", subPath);
-  };
-  const DELETE = async (request, context) => {
-    const params = await context.params;
-    const subPath = params.action?.join("/") || "";
-    return proxyToGateway(request, "DELETE", subPath);
-  };
-  return { GET, PATCH, DELETE };
+  function wrap(method) {
+    return async (request, context) => {
+      try {
+        return await handle(request, method, context);
+      } catch {
+        return errorResponse4("INTERNAL_ERROR", "Internal error", 500);
+      }
+    };
+  }
+  return { GET: wrap("GET"), PATCH: wrap("PATCH"), DELETE: wrap("DELETE") };
 }
 
 // src/server/newsletters.ts
-var MAX_BODY_BYTES2 = 16 * 1024;
+var MAX_BODY_BYTES5 = 16 * 1024;
 var SLUG = /^[a-z0-9][a-z0-9-]{0,78}[a-z0-9]$/;
 function newsletterRoute(method, action) {
   const path = action.join("/");
@@ -2998,8 +4113,8 @@ function createNewsletterRoutes(config) {
     const init = { method, headers: headers3 };
     if (method !== "GET") {
       const declared = Number(request.headers.get("content-length") ?? "0");
-      if (declared > MAX_BODY_BYTES2) return json(413, "PAYLOAD_TOO_LARGE", "Request body too large");
-      const body = await readCapped(request, MAX_BODY_BYTES2);
+      if (declared > MAX_BODY_BYTES5) return json(413, "PAYLOAD_TOO_LARGE", "Request body too large");
+      const body = await readCapped(request, MAX_BODY_BYTES5);
       if (body === null) return json(413, "PAYLOAD_TOO_LARGE", "Request body too large");
       if (body) init.body = body;
     }
@@ -3124,27 +4239,27 @@ function apiHandler(handler, options) {
         return Response.json({ success: true, data: result }, { status: 200 });
       }
       return new Response(null, { status: 204 });
-    } catch (error2) {
-      if (error2 instanceof ScaleMuleError) {
+    } catch (error3) {
+      if (error3 instanceof ScaleMuleError) {
         if (options?.onError) {
-          const custom = options.onError(error2);
+          const custom = options.onError(error3);
           if (custom) return custom;
         }
-        const safeMessage = error2.status >= 500 ? "An unexpected error occurred" : error2.message;
-        if (error2.status >= 500) {
-          console.error("Internal API error:", error2.message);
+        const safeMessage = error3.status >= 500 ? "An unexpected error occurred" : error3.message;
+        if (error3.status >= 500) {
+          console.error("Internal API error:", error3.message);
         }
         return Response.json(
           {
             success: false,
-            error: { code: error2.code, message: safeMessage },
-            ...error2.requestId ? { meta: { request_id: error2.requestId } } : {}
+            error: { code: error3.code, message: safeMessage },
+            ...error3.requestId ? { meta: { request_id: error3.requestId } } : {}
           },
-          { status: error2.status }
+          { status: error3.status }
         );
       }
-      if (error2 instanceof Response) return error2;
-      console.error("Unhandled API error:", error2);
+      if (error3 instanceof Response) return error3;
+      console.error("Unhandled API error:", error3);
       return Response.json(
         { success: false, error: { code: "INTERNAL_ERROR", message: "An unexpected error occurred" } },
         { status: 500 }
@@ -3152,11 +4267,11 @@ function apiHandler(handler, options) {
     }
   };
 }
-function verifyWebhookSignature(payload, signature, secret) {
-  if (!signature.startsWith("sha256=")) {
+function verifyWebhookSignature(payload, signature2, secret) {
+  if (!signature2.startsWith("sha256=")) {
     return false;
   }
-  const providedSig = signature.slice(7);
+  const providedSig = signature2.slice(7);
   const expectedSig = createHmac("sha256", secret).update(payload).digest("hex");
   try {
     return timingSafeEqual(
@@ -3184,10 +4299,10 @@ async function registerVideoWebhook(url, options) {
 }
 function createWebhookRoutes(config = {}) {
   const POST = async (request) => {
-    const signature = request.headers.get("x-webhook-signature");
+    const signature2 = request.headers.get("x-webhook-signature");
     const body = await request.text();
     if (config.secret) {
-      if (!signature || !verifyWebhookSignature(body, signature, config.secret)) {
+      if (!signature2 || !verifyWebhookSignature(body, signature2, config.secret)) {
         return new Response(JSON.stringify({ error: "Invalid signature" }), {
           status: 401,
           headers: { "Content-Type": "application/json" }
@@ -3225,8 +4340,8 @@ function createWebhookRoutes(config = {}) {
         status: 200,
         headers: { "Content-Type": "application/json" }
       });
-    } catch (error2) {
-      console.error("Webhook handler error:", error2);
+    } catch (error3) {
+      console.error("Webhook handler error:", error3);
       return new Response(JSON.stringify({ error: "Handler failed" }), {
         status: 500,
         headers: { "Content-Type": "application/json" }
@@ -3239,10 +4354,10 @@ function createWebhookRoutes(config = {}) {
 // src/server/webhook-handler.ts
 function createWebhookHandler(config = {}) {
   return async (request) => {
-    const signature = request.headers.get("x-webhook-signature");
+    const signature2 = request.headers.get("x-webhook-signature");
     const body = await request.text();
     if (config.secret) {
-      if (!signature || !verifyWebhookSignature(body, signature, config.secret)) {
+      if (!signature2 || !verifyWebhookSignature(body, signature2, config.secret)) {
         return new Response(JSON.stringify({ error: "Invalid signature" }), {
           status: 401,
           headers: { "Content-Type": "application/json" }
@@ -3258,7 +4373,7 @@ function createWebhookHandler(config = {}) {
         status: 200,
         headers: { "Content-Type": "application/json" }
       });
-    } catch (error2) {
+    } catch (error3) {
       return new Response(JSON.stringify({ error: "Webhook processing failed" }), {
         status: 500,
         headers: { "Content-Type": "application/json" }
@@ -3363,6 +4478,20 @@ function matchesPattern(pathname, patterns) {
     return false;
   });
 }
+var SESSION_CHECK_UNAVAILABLE = "Sign-in could not be checked right now. Try again in a moment.";
+function sessionCheckUnavailable(pathname) {
+  const headers3 = { "Retry-After": "2", "Cache-Control": "no-store" };
+  if (pathname.startsWith("/api/")) {
+    return NextResponse.json(
+      { success: false, error: { code: "AUTH_SERVICE_UNAVAILABLE", message: SESSION_CHECK_UNAVAILABLE } },
+      { status: 503, headers: headers3 }
+    );
+  }
+  return new NextResponse(SESSION_CHECK_UNAVAILABLE, {
+    status: 503,
+    headers: { ...headers3, "Content-Type": "text/plain; charset=utf-8" }
+  });
+}
 function createAuthMiddleware(config = {}) {
   const {
     protectedRoutes = [],
@@ -3404,12 +4533,15 @@ function createAuthMiddleware(config = {}) {
       try {
         const sm = createServerClient();
         await sm.auth.me(session.sessionToken);
-      } catch (error2) {
-        console.error("[ScaleMule Middleware] Session validation failed, blocking request:", error2);
-        const response = NextResponse.redirect(new URL(redirectTo, request.url));
-        response.cookies.delete(SESSION_COOKIE_NAME);
-        response.cookies.delete(USER_ID_COOKIE_NAME);
-        return response;
+      } catch (error3) {
+        if (isSessionEndedError(error3)) {
+          const response = NextResponse.redirect(new URL(redirectTo, request.url));
+          response.cookies.delete(SESSION_COOKIE_NAME);
+          response.cookies.delete(USER_ID_COOKIE_NAME);
+          return response;
+        }
+        console.error("[ScaleMule Middleware] Session could not be checked, blocking request:", error3);
+        return sessionCheckUnavailable(pathname);
       }
     }
     return NextResponse.next();
@@ -3502,11 +4634,11 @@ async function getAppSecret(key) {
       };
     }
     return result?.value;
-  } catch (error2) {
-    if (error2 instanceof ScaleMuleApiError && error2.code === "SECRET_NOT_FOUND") {
+  } catch (error3) {
+    if (error3 instanceof ScaleMuleApiError && error3.code === "SECRET_NOT_FOUND") {
       return void 0;
     }
-    console.error(`[ScaleMule Secrets] Error fetching ${key}:`, error2);
+    console.error(`[ScaleMule Secrets] Error fetching ${key}:`, error3);
     return void 0;
   }
 }
@@ -3563,11 +4695,11 @@ async function getBundle(key, resolve = true) {
       };
     }
     return result?.data;
-  } catch (error2) {
-    if (error2 instanceof ScaleMuleApiError && error2.code === "BUNDLE_NOT_FOUND") {
+  } catch (error3) {
+    if (error3 instanceof ScaleMuleApiError && error3.code === "BUNDLE_NOT_FOUND") {
       return void 0;
     }
-    console.error(`[ScaleMule Bundles] Error fetching ${key}:`, error2);
+    console.error(`[ScaleMule Bundles] Error fetching ${key}:`, error3);
     return void 0;
   }
 }
@@ -3704,4 +4836,4 @@ function buildSecurityHeaders(opts = {}) {
   return headers3;
 }
 
-export { CSRF_COOKIE_NAME, CSRF_HEADER_NAME, DEFAULT_PERMISSIONS_POLICY, KNOWN_ACCOUNTS_COOKIE_NAME, OAUTH_STATE_COOKIE_NAME, SESSION_COOKIE_NAME, SM_LEDVERY_ACCESS_TOKEN_COOKIE, SM_LEDVERY_ID_TOKEN_COOKIE, SM_LEDVERY_NONCE_COOKIE, SM_LEDVERY_PKCE_VERIFIER_COOKIE, SM_LEDVERY_STATE_COOKIE, ScaleMuleError, ScaleMuleServer, USER_ID_COOKIE_NAME, apiHandler, appendKnownAccountCookie, buildClientContextHeaders, buildFlagContext, buildSecurityHeaders, clearKnownAccountsCookie, clearOAuthState, clearSession, configureBundles, configureSecrets, createAnalyticsRoutes, createAuthMiddleware, createAuthRoutes, createLedveryRoutes, createNewsletterRoutes, createNotificationRoutes, createPushRoutes, createServerClient, createWebhookHandler, createWebhookRoutes, errorCodeToStatus, extractClientContext, extractClientContextFromReq, generateCSRFToken, getAppSecret, getAppSecretOrDefault, getBootstrapFlags, getBundle, getCSRFToken, getKnownAccountsCookieRaw, getKnownAccountsFromRequest, getLedverySession, getMySqlBundle, getOAuthBundle, getPostgresBundle, getRedisBundle, getS3Bundle, getSession, getSessionFromRequest, getSmtpBundle, invalidateBundleCache, invalidateSecretCache, isSafeRedirect, newsletterRoute, normalizeKnownAccountsCookie, parseWebhookEvent, prefetchBundles, prefetchSecrets, registerVideoWebhook, removeKnownAccountFromCookie, requireAppSecret, requireBundle, requireSession, resolveGatewayUrl, setOAuthState, unwrap, validateCSRFToken, validateCSRFTokenAsync, validateOAuthState, validateOAuthStateAsync, validateSafeRedirect, verifyWebhookSignature, withAuth, withCSRFProtection, withCSRFToken, withSession };
+export { CSRF_COOKIE_NAME, CSRF_HEADER_NAME, DEFAULT_PERMISSIONS_POLICY, KNOWN_ACCOUNTS_COOKIE_NAME, LEDVERY_FALLBACK_SIGN_IN_METHODS, LEDVERY_NATIVE_SIGN_IN_OFF, OAUTH_STATE_COOKIE_NAME, SESSION_COOKIE_NAME, SM_LEDVERY_ACCESS_TOKEN_COOKIE, SM_LEDVERY_ID_TOKEN_COOKIE, SM_LEDVERY_NONCE_COOKIE, SM_LEDVERY_PKCE_VERIFIER_COOKIE, SM_LEDVERY_STATE_COOKIE, ScaleMuleError, ScaleMuleServer, USER_ID_COOKIE_NAME, apiHandler, appendKnownAccountCookie, buildClientContextHeaders, buildFlagContext, buildSecurityHeaders, clearKnownAccountsCookie, clearOAuthState, clearSession, configureBundles, configureSecrets, createAiRoutes, createAnalyticsRoutes, createAuthMiddleware, createAuthRoutes, createLedveryRoutes, createLedverySignInRoutes, createNewsletterRoutes, createNotificationRoutes, createPushRoutes, createServerClient, createServiceAiClient, createWebhookHandler, createWebhookRoutes, encodePathSegment, errorCodeToStatus, extractClientContext, extractClientContextFromReq, generateCSRFToken, getAppSecret, getAppSecretOrDefault, getBootstrapFlags, getBundle, getCSRFToken, getKnownAccountsCookieRaw, getKnownAccountsFromRequest, getLedveryNativeSignIn, getLedverySession, getLedverySignInMethods, getMySqlBundle, getOAuthBundle, getPostgresBundle, getRedisBundle, getS3Bundle, getSession, getSessionFromRequest, getSmtpBundle, hasUnsafePathSyntax, invalidateBundleCache, invalidateSecretCache, isSafePathSegment, isSafeRedirect, ledveryLinkPending, newsletterRoute, normalizeKnownAccountsCookie, parseWebhookEvent, prefetchBundles, prefetchSecrets, registerVideoWebhook, removeKnownAccountFromCookie, requireAppSecret, requireBundle, requireSession, resolveGatewayUrl, resolveNotificationTarget, resolvePushTarget, setOAuthState, unwrap, validateCSRFToken, validateCSRFTokenAsync, validateOAuthState, validateOAuthStateAsync, validateSafeRedirect, verifyWebhookSignature, withAuth, withCSRFProtection, withCSRFToken, withSession };

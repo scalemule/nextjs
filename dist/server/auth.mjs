@@ -1,19 +1,19 @@
-import { exposureEvent, experimentVariant } from '@scalemule/sdk';
+import { exposureEvent, experimentVariant, validateIP } from '@scalemule/sdk';
 import { createMoneyClient } from '@scalemule/money';
 import { cookies, headers } from 'next/headers';
 import 'next/server';
 
 // src/types/index.ts
 var ScaleMuleApiError = class extends Error {
-  constructor(error2, status) {
-    super(error2.message);
+  constructor(error3, status) {
+    super(error3.message);
     this.name = "ScaleMuleApiError";
-    this.code = error2.code;
-    this.field = error2.field;
+    this.code = error3.code;
+    this.field = error3.field;
     this.status = status;
-    this.requestId = error2.requestId;
-    this.traceId = error2.traceId;
-    this.problem = error2.problem;
+    this.requestId = error3.requestId;
+    this.traceId = error3.traceId;
+    this.problem = error3.problem;
   }
 };
 
@@ -46,18 +46,6 @@ function withoutAuthSecrets(value) {
 }
 
 // src/server/context.ts
-function validateIP(ip) {
-  if (!ip) return void 0;
-  const trimmed = ip.trim();
-  if (!trimmed) return void 0;
-  const ipv4Regex = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
-  const ipv6Regex = /^(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}$|^::(?:[0-9a-fA-F]{1,4}:){0,6}[0-9a-fA-F]{1,4}$|^(?:[0-9a-fA-F]{1,4}:){1,7}:$|^(?:[0-9a-fA-F]{1,4}:){0,6}::(?:[0-9a-fA-F]{1,4}:){0,5}[0-9a-fA-F]{1,4}$/;
-  const ipv4MappedRegex = /^::ffff:(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/i;
-  if (ipv4Regex.test(trimmed) || ipv6Regex.test(trimmed) || ipv4MappedRegex.test(trimmed)) {
-    return trimmed;
-  }
-  return void 0;
-}
 function extractClientContext(request, options = {}) {
   const headers2 = request.headers;
   let ip;
@@ -142,9 +130,25 @@ function buildClientContextHeaders(context) {
   return headers2;
 }
 
+// src/server/path-safety.ts
+var CONTROL = /[\u0000-\u001f\u007f]/;
+function isSafePathSegment(segment) {
+  if (typeof segment !== "string") return false;
+  if (segment.length === 0 || segment.length > 256) return false;
+  if (segment === "." || segment === "..") return false;
+  if (/[\\/%?#]/.test(segment)) return false;
+  if (CONTROL.test(segment)) return false;
+  return true;
+}
+function hasUnsafePathSyntax(path) {
+  const pathname = path.split(/[?#]/, 1)[0];
+  if (pathname.includes("\\") || CONTROL.test(pathname) || /%5c/i.test(pathname)) return true;
+  return pathname.split("/").some((part) => /^(?:\.|%2e){1,2}$/i.test(part));
+}
+
 // src/error-context.ts
-function withErrorContext(error2, responseData, headers2) {
-  const enriched = { ...error2 };
+function withErrorContext(error3, responseData, headers2) {
+  const enriched = { ...error3 };
   const meta = responseData?.meta;
   const requestId = meta?.request_id ?? headers2?.get("x-request-id") ?? void 0;
   if (requestId !== void 0 && enriched.requestId === void 0) {
@@ -162,6 +166,12 @@ function withErrorContext(error2, responseData, headers2) {
 }
 
 // src/server/client.ts
+function encodePathSegment(value, name) {
+  if (!isSafePathSegment(value)) {
+    throw new ScaleMuleApiError({ code: "INVALID_PATH", message: `Invalid ${name}` }, 400);
+  }
+  return encodeURIComponent(value);
+}
 var GATEWAY_URLS = {
   dev: "https://api-dev.scalemule.com",
   prod: "https://api.scalemule.com"
@@ -288,6 +298,15 @@ var ScaleMuleServer = class {
     // User/Profile Methods
     // ==========================================================================
     this.user = {
+      /** Server only. Resolve the authenticated subject and the active Auth session for export. */
+      exportIdentity: (sessionToken, onTokenRotated) => this.request("GET", "/v1/auth/me", { sessionToken, onTokenRotated, sensitive: true }),
+      exportSessions: (sessionToken, onTokenRotated) => this.request(
+        "GET",
+        "/v1/auth/sessions",
+        { sessionToken, onTokenRotated, sensitive: true }
+      ),
+      /** Raw server-side Auth response. Browser downloads must go through the reauthentication route. */
+      readAccountExport: (sessionToken, onTokenRotated) => this.request("GET", "/v1/auth/me/export", { sessionToken, onTokenRotated, sensitive: true }),
       /**
        * Update user profile
        */
@@ -302,8 +321,10 @@ var ScaleMuleServer = class {
        * Change password
        */
       changePassword: async (sessionToken, currentPassword, newPassword, options) => {
-        return this.request("POST", "/v1/auth/change-password", {
+        return this.request("POST", "/v1/auth/password/change", {
           sessionToken,
+          sensitive: true,
+          clientContext: options?.clientContext,
           body: { current_password: currentPassword, new_password: newPassword },
           onTokenRotated: options?.onTokenRotated
         });
@@ -312,8 +333,10 @@ var ScaleMuleServer = class {
        * Change email
        */
       changeEmail: async (sessionToken, newEmail, password, options) => {
-        return this.request("POST", "/v1/auth/change-email", {
+        return this.request("POST", "/v1/auth/email/change", {
           sessionToken,
+          sensitive: true,
+          clientContext: options?.clientContext,
           body: { new_email: newEmail, password },
           onTokenRotated: options?.onTokenRotated
         });
@@ -359,9 +382,10 @@ var ScaleMuleServer = class {
        * ```
        */
       set: async (key, value) => {
-        return this.request("PUT", `/v1/vault/secrets/${encodeURIComponent(key)}`, {
+        const written = await this.request("PUT", `/v1/vault/secrets/${encodeURIComponent(key)}`, {
           body: { value }
         });
+        return { value, version: written.version };
       },
       /**
        * Delete a secret from the tenant vault
@@ -388,21 +412,27 @@ var ScaleMuleServer = class {
        * Rollback to a specific version
        */
       rollback: async (key, version) => {
-        return this.request(
+        const written = await this.request(
           "POST",
           `/v1/vault/actions/rollback/${encodeURIComponent(key)}`,
           { body: { version } }
         );
+        const current = await this.request(
+          "GET",
+          `/v1/vault/secrets/${encodeURIComponent(key)}`
+        );
+        return { value: current.value, version: written.version ?? current.version };
       },
       /**
        * Rotate a secret (copy current version as new version)
        */
       rotate: async (key, newValue) => {
-        return this.request(
+        const rotated = await this.request(
           "POST",
           `/v1/vault/actions/rotate/${encodeURIComponent(key)}`,
           { body: { value: newValue } }
         );
+        return { value: newValue, version: rotated.new_version ?? rotated.version };
       }
     };
     // ==========================================================================
@@ -456,7 +486,7 @@ var ScaleMuleServer = class {
        * ```
        */
       set: async (key, type, data, inheritsFrom) => {
-        return this.request(
+        const written = await this.request(
           "PUT",
           `/v1/vault/bundles/${encodeURIComponent(key)}`,
           {
@@ -467,6 +497,7 @@ var ScaleMuleServer = class {
             }
           }
         );
+        return { type, data, version: written.version };
       },
       /**
        * Delete a bundle
@@ -546,13 +577,13 @@ var ScaleMuleServer = class {
        * Get file info
        */
       get: async (fileId) => {
-        return this.request("GET", `/v1/storage/files/${fileId}/info`);
+        return this.request("GET", `/v1/storage/files/${encodePathSegment(fileId, "file id")}/info`);
       },
       /**
        * Delete file
        */
       delete: async (userId, fileId) => {
-        return this.request("DELETE", `/v1/storage/files/${fileId}`, { userId });
+        return this.request("DELETE", `/v1/storage/files/${encodePathSegment(fileId, "file id")}`, { userId });
       },
       /**
        * Upload file (from server - use FormData)
@@ -659,7 +690,7 @@ var ScaleMuleServer = class {
        * Delete a webhook subscription
        */
       delete: async (id) => {
-        return this.request("DELETE", `/v1/webhooks/${id}`);
+        return this.request("DELETE", `/v1/webhooks/${encodePathSegment(id, "webhook id")}`);
       },
       /**
        * Update a webhook subscription
@@ -667,7 +698,7 @@ var ScaleMuleServer = class {
       update: async (id, data) => {
         return this.request(
           "PATCH",
-          `/v1/webhooks/${id}`,
+          `/v1/webhooks/${encodePathSegment(id, "webhook id")}`,
           { body: data }
         );
       },
@@ -840,6 +871,9 @@ var ScaleMuleServer = class {
    * @param options.clientContext - End user context to forward (IP, user agent, etc.)
    */
   async request(method, path, options = {}) {
+    if (hasUnsafePathSyntax(path)) {
+      throw new ScaleMuleApiError({ code: "INVALID_PATH", message: "Refusing a request path with dot segments or backslashes" }, 400);
+    }
     const url = `${this.gatewayUrl}${path}`;
     const headers2 = {
       "x-api-key": this.apiKey,
@@ -859,6 +893,7 @@ var ScaleMuleServer = class {
     try {
       const response = await fetch(url, {
         method,
+        ...options.sensitive ? { cache: "no-store", redirect: "error" } : {},
         headers: headers2,
         body: options.body ? JSON.stringify(options.body) : void 0
       });
@@ -877,8 +912,8 @@ var ScaleMuleServer = class {
           code: `HTTP_${response.status}`,
           message: responseData?.message || text || response.statusText
         };
-        const error2 = withErrorContext(baseError, responseData, response.headers);
-        if (response.status === 401 && options.sessionToken && !options.isAutoRefresh) {
+        const error3 = withErrorContext(baseError, responseData, response.headers);
+        if (response.status === 401 && options.sessionToken && !options.isAutoRefresh && !options.sensitive) {
           if (this.debug) console.log("[ScaleMule Server] 401 received, attempting auto-refresh...");
           try {
             this.onRefreshStart?.();
@@ -900,12 +935,12 @@ var ScaleMuleServer = class {
             if (this.debug) console.error("[ScaleMule Server] Auto-refresh failed:", refreshErr);
             const refreshApiError = refreshErr instanceof ScaleMuleApiError ? { code: refreshErr.code, message: refreshErr.message } : { code: "REFRESH_FAILED", message: "Auto-refresh failed" };
             this.onAutoRefreshFailed?.(refreshApiError);
-            throw new ScaleMuleApiError(error2, response.status);
+            throw new ScaleMuleApiError(error3, response.status);
           } finally {
             this.onRefreshEnd?.();
           }
         }
-        throw new ScaleMuleApiError(error2, response.status);
+        throw new ScaleMuleApiError(error3, response.status);
       }
       const data = responseData?.data !== void 0 ? responseData.data : responseData;
       return data;
@@ -1026,11 +1061,11 @@ function appendClearSessionCookies(headers2, options) {
   headers2.append("Set-Cookie", createClearCookieHeader(SESSION_COOKIE_NAME, options));
   headers2.append("Set-Cookie", createClearCookieHeader(USER_ID_COOKIE_NAME, options));
 }
-function clearSessionWithError(error2, options = {}, status = 401) {
+function clearSessionWithError(error3, options = {}, status = 401) {
   const headers2 = new Headers();
   headers2.set("Content-Type", "application/json");
   appendClearSessionCookies(headers2, options);
-  return new Response(JSON.stringify({ success: false, error: error2 }), {
+  return new Response(JSON.stringify({ success: false, error: error3 }), {
     status,
     headers: headers2
   });
@@ -1238,8 +1273,25 @@ function constantTimeEqual(a, b) {
 // src/server/csrf.ts
 var CSRF_COOKIE_NAME = "sm_csrf";
 var CSRF_HEADER_NAME = "x-csrf-token";
+function readCsrfCookie(request) {
+  const jar = request.cookies;
+  if (jar && typeof jar.get === "function") return jar.get(CSRF_COOKIE_NAME)?.value;
+  const header = request.headers.get("cookie");
+  if (!header) return void 0;
+  for (const part of header.split(";")) {
+    const [name, ...rest] = part.trim().split("=");
+    if (name === CSRF_COOKIE_NAME) {
+      try {
+        return decodeURIComponent(rest.join("="));
+      } catch {
+        return void 0;
+      }
+    }
+  }
+  return void 0;
+}
 function validateCSRFToken(request) {
-  const cookieToken = request.cookies.get(CSRF_COOKIE_NAME)?.value;
+  const cookieToken = readCsrfCookie(request);
   if (!cookieToken) {
     return "Missing CSRF cookie";
   }
@@ -1273,16 +1325,37 @@ function isSameOriginRequest(request) {
   }
   return true;
 }
-var SERVICES = /* @__PURE__ */ new Set(["storage", "photo", "video", "audio", "media", "tts", "social", "chat", "realtime", "money", "billing", "flags", "notifications", "search", "presence", "conference", "gallop", "data", "forms", "preferences", "feedback", "referrals"]);
+var SERVICES = /* @__PURE__ */ new Set(["storage", "photo", "photos", "video", "videos", "audio", "media", "tts", "social", "chat", "realtime", "money", "billing", "flags", "notifications", "search", "presence", "conference", "gallop", "data", "forms", "preferences", "feedback", "referrals"]);
+var REFUSED_BROWSER_SERVICES = /* @__PURE__ */ new Set(["auth", "admin", "internal", "vault", "secrets", "identity", "ops"]);
+var BROWSER_SERVICE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+var MAX_BROWSER_SERVICES = 16;
+var NO_BROWSER_SERVICES = /* @__PURE__ */ new Set();
+var checkedBrowserServices = /* @__PURE__ */ new WeakMap();
+function resolveBrowserServices(names) {
+  if (names === void 0) return NO_BROWSER_SERVICES;
+  const known = checkedBrowserServices.get(names);
+  if (known) return known;
+  if (!Array.isArray(names)) throw new TypeError("[ScaleMule] browserServices must be an array of service names");
+  if (names.length > MAX_BROWSER_SERVICES) throw new TypeError(`[ScaleMule] browserServices accepts at most ${MAX_BROWSER_SERVICES} names`);
+  const services = /* @__PURE__ */ new Set();
+  for (const name of names) {
+    if (typeof name !== "string" || name.length > 64 || !BROWSER_SERVICE_NAME.test(name)) {
+      throw new TypeError('[ScaleMule] browserServices: each name is the part after /v1/ in lower-case letters, digits and hyphens (for example "agent-projects")');
+    }
+    if (REFUSED_BROWSER_SERVICES.has(name)) {
+      throw new TypeError(`[ScaleMule] browserServices: "${name}" is never available through the browser proxy`);
+    }
+    services.add(name);
+  }
+  checkedBrowserServices.set(names, services);
+  return services;
+}
 var AUTH_ROUTES = /* @__PURE__ */ new Set([
   "GET me",
   "GET mfa/status",
   "GET oauth/providers",
   "PATCH profile",
-  "POST change-password",
-  "POST change-email",
   "POST delete-account",
-  "POST export-data",
   "POST mfa/setup",
   "POST mfa/verify",
   "POST mfa/disable",
@@ -1327,9 +1400,16 @@ async function browserProxy(request, path, config) {
   if (request.headers.get("x-api-key") !== key) return error("CSRF_ERROR", 403);
   const authOperation = `${request.method} ${path.slice(2).join("/")}`;
   const authRoute = path[1] === "auth" && (AUTH_ROUTES.has(authOperation) || request.method === "DELETE" && path[2] === "oauth" && path[3] === "providers" && path.length === 5);
-  if (path[0] !== "v1" || !(SERVICES.has(path[1]) || authRoute) || path.some((part) => !part || part === "." || part === ".." || /[\\/%\u0000-\u001f]/.test(part))) return error("NOT_FOUND", 404);
-  const session = await getSession({ allowBearer: false });
-  if (!session && !(authRoute && PUBLIC_AUTH_ROUTES.has(authOperation)) && !PUBLIC_DATA_ROUTES.has(`${request.method} ${path.slice(1).join("/")}`)) return error("UNAUTHORIZED", 401);
+  let appServices;
+  try {
+    appServices = resolveBrowserServices(config.browserServices);
+  } catch {
+    return error("BROWSER_SERVICES_INVALID", 503);
+  }
+  if (path[0] !== "v1" || !(SERVICES.has(path[1]) || appServices.has(path[1]) || authRoute) || path.some((part) => !part || part === "." || part === ".." || /[\\/%\u0000-\u001f]/.test(part))) return error("NOT_FOUND", 404);
+  const publicPolicy = request.method === "GET" && path.length === 3 && path[1] === "storage" && path[2] === "policy" && !new URL(request.url).search;
+  const session = publicPolicy ? null : await getSession({ allowBearer: false });
+  if (!session && !publicPolicy && !(authRoute && PUBLIC_AUTH_ROUTES.has(authOperation)) && !PUBLIC_DATA_ROUTES.has(`${request.method} ${path.slice(1).join("/")}`)) return error("UNAUTHORIZED", 401);
   const gateway = resolveGatewayUrl({ ...config.client, gatewayUrl: config.browserGatewayUrl || process.env.NEXT_PUBLIC_SCALEMULE_GATEWAY_URL || config.client?.gatewayUrl });
   const target = new URL(`${gateway.replace(/\/$/, "")}/${path.map(encodeURIComponent).join("/")}`);
   target.search = new URL(request.url).search;
@@ -1386,6 +1466,97 @@ async function browserProxy(request, path, config) {
   }
 }
 
+// src/server/account-export.ts
+var COOKIE = "sm_export_intent";
+var TTL = 600;
+var encoder = new TextEncoder();
+async function signature(key, values) {
+  const data = encoder.encode(JSON.stringify(["scalemule:account-export:v1", ...values]));
+  const mac = await crypto.subtle.sign("HMAC", key, data);
+  return Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+function error2(code, message, status) {
+  return Response.json({ success: false, error: { code, message } }, { status });
+}
+async function accountExport(request, start, sm, apiKey, options) {
+  if (validateCSRFToken(request)) return error2("CSRF_ERROR", "Refresh this page and try again.", 403);
+  if (!apiKey?.startsWith("sm_sk_")) return error2("EXPORT_UNAVAILABLE", "Export is not configured.", 503);
+  const session = await getSession({ allowBearer: false });
+  if (!session) return error2("UNAUTHORIZED", "Sign in to export your account.", 401);
+  const secure = process.env.NODE_ENV === "production" || options.secure;
+  const cookie = (value) => COOKIE + "=" + value + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" + (value ? TTL : 0) + (secure ? "; Secure" : "");
+  let rotated;
+  const onTokenRotated = (value) => {
+    rotated = value;
+  };
+  const finish = (response2) => {
+    if (rotated) {
+      const fresh = withRefreshedSession(rotated, session.userId, {}, options);
+      for (const value of fresh.headers.getSetCookie()) response2.headers.append("Set-Cookie", value);
+    }
+    return response2;
+  };
+  const refused = () => {
+    const response2 = error2("REAUTHENTICATION_REQUIRED", "Start again and sign in to the same account to download your data.", 403);
+    response2.headers.append("Set-Cookie", cookie(""));
+    return finish(response2);
+  };
+  let response;
+  try {
+    const intent = request.headers.get("cookie")?.split(";").map((p) => p.trim()).find((p) => p.startsWith(COOKIE + "="))?.slice(COOKIE.length + 1) || "";
+    const [issued, previous, mac] = intent.split(".");
+    const now = Date.now();
+    if (!start && (!/^\d{13}\.[0-9a-f]{64}\.[0-9a-f]{64}$/.test(intent) || Number(issued) > now || now - Number(issued) > TTL * 1e3)) return refused();
+    const key = await crypto.subtle.importKey("raw", encoder.encode(apiKey), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const user = await sm.user.exportIdentity(session.sessionToken, onTokenRotated);
+    if (!user?.id || user.id !== session.userId || user.status !== "active") return refused();
+    if (!start && !constantTimeEqual(mac, await signature(key, ["intent", user.id, issued, previous]))) return refused();
+    const listed = await sm.user.exportSessions(rotated || session.sessionToken, onTokenRotated);
+    const current = listed.sessions.filter((s) => s.is_current === true);
+    if (current.length !== 1 || !current[0].id) return refused();
+    const fingerprint = await signature(key, ["session", current[0].id]);
+    if (start) {
+      const time = String(Date.now());
+      const seal = await signature(key, ["intent", user.id, time, fingerprint]);
+      response = Response.json({ success: true, data: { expires_in: TTL } });
+      response.headers.append("Set-Cookie", cookie([time, fingerprint, seal].join(".")));
+    } else {
+      const signedIn = Date.parse(current[0].created_at);
+      if (!Number.isFinite(signedIn) || signedIn <= Number(issued) || signedIn > Date.now() || constantTimeEqual(previous, fingerprint)) return refused();
+      const data = await sm.user.readAccountExport(rotated || session.sessionToken, onTokenRotated);
+      const result = projectAccountExport(data, user.id);
+      if (!result) return refused();
+      response = Response.json({ success: true, data: result });
+      response.headers.append("Set-Cookie", cookie(""));
+    }
+  } catch (err) {
+    if (err instanceof ScaleMuleApiError && err.status === 401) return refused();
+    response = error2("EXPORT_UNAVAILABLE", "Account export is unavailable. Try again later.", 503);
+  }
+  return finish(response);
+}
+function fields(row, names) {
+  if (!row || typeof row !== "object") throw new Error("Invalid export record");
+  const result = {};
+  for (const name of names) {
+    const value = row[name];
+    if (value !== null && (name.endsWith("_verified") ? typeof value !== "boolean" : typeof value !== "string")) throw new Error("Invalid export field");
+    result[name] = value;
+  }
+  return result;
+}
+function projectAccountExport(data, id) {
+  if (!Array.isArray(data.sessions) || !Array.isArray(data.oauth_providers) || typeof data.exported_at !== "string" || !Number.isFinite(Date.parse(data.exported_at))) return null;
+  const user = fields(data.user, ["id", "email", "email_verified", "phone", "phone_verified", "full_name", "username", "status", "created_at"]);
+  if (user.id !== id || user.status !== "active") return null;
+  return {
+    user,
+    sessions: data.sessions.map((s) => fields(s, ["ip_address", "user_agent", "created_at", "expires_at"])),
+    oauth_providers: data.oauth_providers.map((p) => fields(p, ["provider", "provider_email", "linked_at"])),
+    exported_at: data.exported_at
+  };
+}
+
 // src/session-errors.ts
 var SESSION_ENDED_CODES = /* @__PURE__ */ new Set([
   "UNAUTHORIZED",
@@ -1397,9 +1568,9 @@ var SESSION_ENDED_CODES = /* @__PURE__ */ new Set([
   "TOKEN_EXPIRED",
   "TOKEN_INVALID"
 ]);
-function isSessionEndedError(error2) {
-  if (!error2 || typeof error2 !== "object") return false;
-  const { status, code } = error2;
+function isSessionEndedError(error3) {
+  if (!error3 || typeof error3 !== "object") return false;
+  const { status, code } = error3;
   if (status === 401) return true;
   return typeof code === "string" && SESSION_ENDED_CODES.has(code);
 }
@@ -1411,6 +1582,15 @@ function errorResponse(code, message, status) {
     { status, headers: { "Content-Type": "application/json" } }
   );
 }
+function recoveryPolicyError(error3) {
+  if (!(error3 instanceof ScaleMuleApiError)) return;
+  if (error3.code === "TRUST_SCORE_TOO_LOW") {
+    return errorResponse("RECOVERY_RESTRICTED", "Unable to verify this request. Please try again later.", 403);
+  }
+  if (error3.status === 429 || error3.code === "RATE_LIMITED") {
+    return errorResponse("RATE_LIMITED", "Too many attempts. Please try again later.", 429);
+  }
+}
 function successResponse(data, status = 200) {
   return new Response(
     JSON.stringify({ success: true, data }),
@@ -1418,6 +1598,7 @@ function successResponse(data, status = 200) {
   );
 }
 function createAuthRoutes(config = {}) {
+  resolveBrowserServices(config.browserServices);
   const sm = createServerClient(config.client);
   const cookieOptions = config.cookies || {};
   const sessionData = (user, token) => ({
@@ -1615,7 +1796,11 @@ function createAuthRoutes(config = {}) {
           if (!email) {
             return errorResponse("VALIDATION_ERROR", "Email required", 400);
           }
-          const result = await sm.auth.forgotPassword(email, { clientContext });
+          try {
+            await sm.auth.forgotPassword(email, { clientContext });
+          } catch (err) {
+            return recoveryPolicyError(err) ?? errorResponse("RECOVERY_UNAVAILABLE", "Unable to request a reset. Please try again later.", 503);
+          }
           return successResponse({ message: "If an account exists, a reset email has been sent" });
         }
         // ==================== Reset Password ====================
@@ -1627,12 +1812,16 @@ function createAuthRoutes(config = {}) {
           try {
             await sm.auth.resetPassword(token, new_password, { clientContext });
           } catch (err) {
-            const apiErr = err instanceof ScaleMuleApiError ? err : null;
-            return errorResponse(
-              apiErr?.code || "RESET_FAILED",
-              apiErr?.message || "Password reset failed",
-              400
-            );
+            const policy = recoveryPolicyError(err);
+            if (policy) return policy;
+            const code = err instanceof ScaleMuleApiError ? err.code : void 0;
+            if (code === "INVALID_TOKEN" || code === "TOKEN_EXPIRED") {
+              return errorResponse(code, "Invalid or expired reset link.", 400);
+            }
+            if (code === "INVALID_INPUT" || code === "VALIDATION_ERROR") {
+              return errorResponse(code, "Check the password requirements.", 400);
+            }
+            return errorResponse("RECOVERY_UNAVAILABLE", "Unable to reset the password. Please try again later.", 503);
           }
           return clearSession({ message: "Password reset successful" }, cookieOptions);
         }
@@ -1738,45 +1927,52 @@ function createAuthRoutes(config = {}) {
             cookieOptions
           );
         }
-        // ==================== Change Password ====================
-        case "change-password": {
+        // These cookie-only operations never accept a user ID or credentials in a URL.
+        case "export-data/start":
+        case "export-data":
+          return await accountExport(
+            request,
+            path === "export-data/start",
+            sm,
+            config.client?.apiKey || process.env.SCALEMULE_API_KEY,
+            cookieOptions
+          );
+        case "change-password":
+        case "change-email": {
           const session = await getSession({ allowBearer: config.sessionMode === "bearer" });
-          if (!session) {
-            return errorResponse("UNAUTHORIZED", "Authentication required", 401);
+          if (!session) return errorResponse("UNAUTHORIZED", "Authentication required", 401);
+          const password = path === "change-password" ? body?.current_password : body?.password;
+          const value = path === "change-password" ? body?.new_password : body?.new_email;
+          if (typeof password !== "string" || !password || typeof value !== "string" || !value.trim()) {
+            return errorResponse("VALIDATION_ERROR", "Enter your current password and the new value.", 400);
           }
-          const { current_password, new_password } = body;
-          if (!current_password || !new_password) {
-            return errorResponse("VALIDATION_ERROR", "Current and new password required", 400);
-          }
-          let rotated = null;
+          let rotated;
+          const options = { clientContext, onTokenRotated: (token) => {
+            rotated = token;
+          } };
+          let response;
           try {
-            await sm.user.changePassword(
-              session.sessionToken,
-              current_password,
-              new_password,
-              {
-                onTokenRotated: (newToken) => {
-                  rotated = newToken;
-                }
-              }
-            );
+            if (path === "change-password") {
+              const result = await sm.user.changePassword(session.sessionToken, password, value, options);
+              if (!result?.message) throw new Error("Missing acknowledgement");
+              response = successResponse({ message: "Password changed successfully" });
+            } else {
+              const result = await sm.user.changeEmail(session.sessionToken, value.trim(), password, options);
+              if (!result?.message) throw new Error("Missing acknowledgement");
+              response = successResponse({ message: "Check your new address to confirm the change." });
+            }
           } catch (err) {
-            const apiErr = err instanceof ScaleMuleApiError ? err : null;
-            return errorResponse(
-              apiErr?.code || "CHANGE_FAILED",
-              apiErr?.message || "Failed to change password",
-              400
-            );
+            const code = err instanceof ScaleMuleApiError ? err.code : "";
+            if (code === "INVALID_PASSWORD") response = errorResponse(code, "Check your current password.", 400);
+            else if (code === "NO_PASSWORD") response = errorResponse(code, "This account has no password. Use your sign-in provider.", 400);
+            else if (err instanceof ScaleMuleApiError && err.status === 429) response = errorResponse("RATE_LIMITED", "Please wait and try again.", 429);
+            else response = errorResponse("CHANGE_FAILED", "Could not confirm this change. Check the details and try again.", 400);
           }
           if (rotated) {
-            return withRefreshedSession(
-              rotated,
-              session.userId,
-              { success: true, data: { message: "Password changed successfully" } },
-              cookieOptions
-            );
+            const fresh = withRefreshedSession(rotated, session.userId, {}, cookieOptions);
+            for (const cookie of fresh.headers.getSetCookie()) response.headers.append("Set-Cookie", cookie);
           }
-          return successResponse({ message: "Password changed successfully" });
+          return response;
         }
         // ==================== Switch Account ====================
         // Clears the active session so the user can re-authenticate as a different account.
@@ -1870,11 +2066,25 @@ function createAuthRoutes(config = {}) {
                 rotated = newToken;
               }
             });
-          } catch {
-            return withNorm(clearSession(
-              { error: { code: "SESSION_EXPIRED", message: "Session expired" } },
-              cookieOptions
-            ));
+          } catch (err) {
+            const apiErr = err instanceof ScaleMuleApiError ? err : null;
+            if (isSessionEndedError(apiErr)) {
+              return withNorm(clearSession(
+                { error: { code: "SESSION_EXPIRED", message: "Session expired" } },
+                cookieOptions
+              ));
+            }
+            const failure = errorResponse(
+              apiErr?.code || "SESSION_CHECK_FAILED",
+              "The session could not be checked",
+              apiErr?.status && apiErr.status >= 400 ? apiErr.status : 503
+            );
+            const refreshedToken = rotated;
+            if (refreshedToken) {
+              const carrier = withRefreshedSession(refreshedToken, session.userId, {}, cookieOptions);
+              for (const cookie of carrier.headers.getSetCookie()) failure.headers.append("Set-Cookie", cookie);
+            }
+            return withNorm(failure);
           }
           if (rotated) {
             return withNorm(withRefreshedSession(
