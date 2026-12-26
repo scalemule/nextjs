@@ -108,7 +108,7 @@ export interface LedverySignInCardProps {
   offerName?: boolean
   /** Default `light`. */
   theme?: 'light' | 'dark'
-  /** The colour behind the card. Ledvery's name sits on the card's top edge over this colour. Default white (light) or `#14161B` (dark). */
+  /** The colour behind the card. Ledvery's name sits on the card's top edge over this colour. Default: the plain colour found behind the card, else white (light) or `#14161B` (dark). */
   surface?: string
   /** Where the person lands after signing in (a path on this site). Default: the current page. */
   next?: string
@@ -186,9 +186,8 @@ const THEMES = {
   },
 } as const
 
-const CSS = `
+const RULES = `
 .sm-ledvery-card{container:sm-ledvery / inline-size;box-sizing:border-box;width:100%;min-width:0;padding-top:18px}
-.sm-ledvery-card *,.sm-ledvery-card *::before,.sm-ledvery-card *::after{box-sizing:border-box}
 .sm-ledvery-card__tray{position:relative;margin:0;border:1px solid var(--sm-lc-border);border-radius:22px;background:var(--sm-lc-tray);padding:30px 16px 16px;box-shadow:inset 0 0 0 4px var(--sm-lc-ring)}
 .sm-ledvery-card__notch{position:absolute;top:-18px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:7px;margin:0;padding:0 13px;background:linear-gradient(to bottom,var(--sm-lc-surface) 0 18px,var(--sm-lc-tray) 18px 100%);white-space:nowrap}
 .sm-ledvery-card__lock{display:block;flex:none}
@@ -245,6 +244,32 @@ select.sm-ledvery-card__field{flex:none;width:auto;max-width:46%;padding:0 10px}
 @keyframes sm-ledvery-card-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.sm-ledvery-card__spinner{animation-duration:2.4s}}
 `
+
+/** Matches everything, and outranks any selector a page writes for its own buttons, titles and fields. */
+const OVER_THE_PAGE = ':not(#sm-lc#sm-lc)'
+
+/**
+ * The card looks the same on every site. A page often styles every button, link, title or field
+ * inside a wrapper (`.page button { … }`), and such a rule would outrank one class of the card's.
+ * So the page's rules for elements are taken back inside the card, and the card's own rules rank
+ * above them. The application's own password form (`__host`) keeps the page's styles.
+ * A page that restyles the card on purpose names its class and says `!important`.
+ */
+const CSS = `
+:where(.sm-ledvery-card) :where(div,p,h1,h2,h3,span,strong,a,button,form,fieldset,label,input,select):where(:not(.sm-ledvery-card__host *,.sm-ledvery-card__note *))${OVER_THE_PAGE}{all:revert;box-sizing:border-box}
+.sm-ledvery-card${OVER_THE_PAGE}{display:block;width:100%;padding:18px 0 0;border:0;font-size:16px;font-style:normal;font-weight:400;line-height:1.5;letter-spacing:normal;word-spacing:normal;text-align:start;text-indent:0;text-transform:none;white-space:normal;color:var(--sm-lc-text)}
+${RULES.replace(/(^|\n\s*|[,{])((?:select)?\.sm-ledvery-card__[a-z-]+)/g, `$1$2${OVER_THE_PAGE}`)}`
+
+/** The plain colour the card sits on, or undefined when it is a picture, see-through or not set. */
+function colourBehind(card: HTMLElement | null): string | undefined {
+  for (let node = card?.parentElement; node; node = node.parentElement) {
+    const { backgroundColor: colour, backgroundImage: image } = getComputedStyle(node)
+    if (image && image !== 'none') return undefined
+    if (!colour || colour === 'transparent' || /^rgba\(.*,\s*0\)$/.test(colour)) continue
+    return colour.startsWith('rgba(') || colour.includes('/') ? undefined : colour
+  }
+  return undefined
+}
 
 /** "A", "A and B", "A, B and C". */
 function joinNames(names: readonly string[]): string {
@@ -378,7 +403,7 @@ function LedveryLockup() {
           <circle key={index} cx={cx} cy={cy} r={r} />
         ))}
         {LOCKUP_SHAPES.map((d, index) => (
-          <path key={index} d={d} />
+          <path key={index} d={d} fillRule="evenodd" />
         ))}
       </g>
     </svg>
@@ -523,6 +548,8 @@ export function LedverySignInCard({
   const email = password?.email ?? typedEmail
   const setEmail = password?.onEmailChange ?? setTypedEmail
   const passwordPanel = useRef<HTMLDivElement>(null)
+  const root = useRef<HTMLDivElement>(null)
+  const [behind, setBehind] = useState<string>()
   const passwordEntry = useRef<HTMLButtonElement>(null)
   const fromContact = useRef(false)
   function openPassword(fromEmail: boolean) {
@@ -571,6 +598,10 @@ export function LedverySignInCard({
   }, [step, via])
 
   useEffect(() => {
+    setBehind(surface ? undefined : colourBehind(root.current))
+  }, [surface, theme])
+
+  useEffect(() => {
     if (step !== 'code') return
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
@@ -603,7 +634,7 @@ export function LedverySignInCard({
 
   const colors = THEMES[theme === 'dark' ? 'dark' : 'light']
   const variables = {
-    '--sm-lc-surface': surface ?? colors.surface,
+    '--sm-lc-surface': surface ?? behind ?? colors.surface,
     '--sm-lc-tray': colors.tray,
     '--sm-lc-ring': colors.ring,
     '--sm-lc-border': colors.border,
@@ -874,7 +905,7 @@ export function LedverySignInCard({
       <>
         {head(password.registering ? 'Create an account with a password' : 'Sign in with a password',
           !shown.length ? null : fromContact.current && emailInCard ? 'contact' : 'start')}
-        <div ref={passwordPanel}>{password.form}</div>
+        <div ref={passwordPanel} className="sm-ledvery-card__host">{password.form}</div>
         {emailInCard && (
           <div className="sm-ledvery-card__alternate">
             <button type="button" className="sm-ledvery-card__link" disabled={disabled}
@@ -1167,7 +1198,7 @@ export function LedverySignInCard({
   }
 
   return (
-    <div className={className ? `sm-ledvery-card ${className}` : 'sm-ledvery-card'} style={variables}>
+    <div className={className ? `sm-ledvery-card ${className}` : 'sm-ledvery-card'} style={variables} ref={root}>
       <style>{CSS}</style>
       <div className="sm-ledvery-card__tray" role="group" aria-labelledby={notchId}>
         <div className="sm-ledvery-card__notch" id={notchId}>

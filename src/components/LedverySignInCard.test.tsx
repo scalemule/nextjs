@@ -574,6 +574,50 @@ describe('LedverySignInCard, sign-in inside the card', () => {
     expect(assign).toHaveBeenCalledWith('/')
   })
 
+  it('ranks every rule of its own above a page that styles all buttons, titles and fields', () => {
+    const { container } = render(<LedverySignInCard methods={['google']} />)
+    const css = container.querySelector('style')?.textContent ?? ''
+    const over = ':not(#sm-lc#sm-lc)'
+    for (const part of ['button', 'back', 'primary', 'title', 'field', 'note', 'segment']) {
+      expect(css).toContain(`.sm-ledvery-card__${part}${over}`)
+    }
+    // Each selector that starts a rule, or follows a comma, carries it. ("__note *" is what the page keeps.)
+    expect(css.match(/(?:^|\n\s*|,)(?:select)?\.sm-ledvery-card__[a-z-]+(?!:not\(#sm-lc)(?![a-z-]| \*)/g)).toBeNull()
+    expect(css).toContain('{all:revert;box-sizing:border-box}')
+  })
+
+  it("leaves the application's own password form to the page", () => {
+    const { container } = render(
+      <LedverySignInCard methods={['google']} password={{ form: <form aria-label="own" /> } as never} />)
+    fireEvent.click(container.querySelector('.sm-ledvery-card__password')!)
+    expect(screen.getByRole('form', { name: 'own' }).closest('.sm-ledvery-card__host')).not.toBeNull()
+    expect(container.querySelector('style')?.textContent).toContain(':not(.sm-ledvery-card__host *')
+  })
+
+  it('takes the plain colour it sits on when the application names none', () => {
+    const surface = (style: React.CSSProperties, given?: string) => {
+      const { container, unmount } = render(
+        <div style={{ backgroundColor: 'rgb(232, 238, 244)' }}><div style={style}><LedverySignInCard methods={['google']} surface={given} /></div></div>)
+      const found = container.querySelector<HTMLElement>('.sm-ledvery-card')!.style.getPropertyValue('--sm-lc-surface')
+      unmount()
+      return found
+    }
+    expect(surface({})).toBe('rgb(232, 238, 244)')
+    expect(surface({ backgroundColor: 'rgb(1, 2, 3)' })).toBe('rgb(1, 2, 3)')
+    expect(surface({ backgroundColor: 'rgba(1, 2, 3, 0.5)' })).toBe('#FFFFFF')
+    expect(surface({ backgroundImage: 'linear-gradient(red, blue)' })).toBe('#FFFFFF')
+    expect(surface({}, '#123456')).toBe('#123456')
+  })
+
+  it('draws the letters of the Ledvery logo with their holes open', () => {
+    const { container } = render(<LedverySignInCard methods={['google']} />)
+    const paths = Array.from(container.querySelectorAll('.sm-ledvery-card__lockup path'))
+    expect(paths).toHaveLength(8)
+    expect(paths.every((path) => path.getAttribute('fill-rule') === 'evenodd')).toBe(true)
+    // "e", "d" and "e": an outline and its hole.
+    expect(paths.filter((path) => path.getAttribute('d')!.match(/M/g)!.length === 2)).toHaveLength(3)
+  })
+
   it('shows Ledvery’s logo a fifth larger', () => {
     const { container } = render(<LedverySignInCard methods={['google']} />)
     expect(container.querySelector('style')?.textContent).toContain('width:91px;height:36px')
