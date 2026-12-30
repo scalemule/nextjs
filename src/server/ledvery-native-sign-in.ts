@@ -62,7 +62,9 @@ function off(): LedveryNativeSignIn {
 export function readLedveryNativeSignIn(body: unknown): LedveryNativeSignIn | null {
   const record = (value: unknown) => (value && typeof value === 'object' ? (value as Record<string, unknown>) : null)
   const answer = record(record(body)?.data) ?? record(body)
-  if (record(body)?.success === false || !answer || typeof answer.email !== 'boolean' || typeof answer.phone !== 'boolean') return null
+  if (record(body)?.success === false || !answer || typeof answer.email !== 'boolean') return null
+  // SMS and email are independent capabilities. Never coerce a truthy SMS flag.
+  if (typeof answer.phone !== 'boolean') return { ...off(), email: answer.email }
   const codes = Array.isArray(answer.phone_country_codes)
     ? answer.phone_country_codes.filter(
         (code): code is string => typeof code === 'string' && /^[1-9][0-9]{0,3}$/.test(code)

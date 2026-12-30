@@ -82,6 +82,9 @@ it('isolates regional discovery from the application cache and other visitors', 
   fetcher.mockImplementation(() => Promise.resolve(Response.json(capabilities)))
   const canada = await getLedveryNativeSignIn({ client, visitorIp: '203.0.113.33' })
   expect(canada.phoneRegion).toBe('CA')
+  expect(readLedveryNativeSignIn({ ...capabilities, phone: 'true' })).toEqual({
+    email: true, phone: false, phoneCountryCodes: [],
+  })
   expect(fetcher.mock.calls[0][1].headers['x-sm-forwarded-client-ip']).toBe('203.0.113.33')
   for (const visitorIp of [null, undefined, 'invalid']) {
     expect((await getLedveryNativeSignIn({ client, visitorIp })).phone).toBe(false)
