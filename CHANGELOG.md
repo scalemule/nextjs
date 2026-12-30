@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.102
+
+- The web card uses the same interactive component as standalone React apps through `@scalemule/ledvery-react/card`. The Next.js exports retain visitor attribution.
+- Use `LedveryAppCard` with method discovery, or pass confirmed `inCard` capabilities to `LedverySignInCard`. Missing capabilities hide credential methods. Two-step challenges stay in the app.
+- Regional SMS discovery accepts an explicitly trusted visitor address and bypasses the application cache. Shared calling codes retain the eligible country.
+
 ## 0.1.101
 
 - The "Secured by Ledvery" card also takes the colour of a panel that is almost solid (90% or more), not only of a fully solid one.

@@ -362,7 +362,11 @@ export function createLedverySignInRoutes(config: LedverySignInRoutesConfig): { 
     if (action === 'methods' && config.discoverMethods) {
       const [available, inCard] = await Promise.all([
         getLedverySignInMethods({ clientId: config.clientId, issuer }),
-        getLedveryNativeSignIn({ client: config.client }),
+        getLedveryNativeSignIn({
+          client: config.client,
+          visitorIp: config.clientContext?.trustedIpHeader
+            ? extractClientContext(request, config.clientContext).ip ?? null : undefined,
+        }),
       ])
       const methods = available.filter(method => Object.prototype.hasOwnProperty.call(providers, method))
       return json({ methods, inCard }, 200)

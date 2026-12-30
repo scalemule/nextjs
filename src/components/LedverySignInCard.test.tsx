@@ -64,10 +64,9 @@ describe('LedverySignInCard', () => {
     expect(onPasskey).toHaveBeenCalledOnce()
   })
 
-  it('shows only the methods given, always as email, Facebook, Google, Apple', () => {
+  it('shows only social providers without in-card discovery', () => {
     render(<LedverySignInCard methods={['apple', 'google', 'facebook', 'email']} />)
     expect(links().map((link) => link.textContent)).toEqual([
-      'Continue with email',
       'Continue with Facebook',
       'Continue with Google',
       'Continue with Apple',
@@ -75,7 +74,7 @@ describe('LedverySignInCard', () => {
     cleanup()
 
     render(<LedverySignInCard methods={['google', 'github' as LedverySignInMethod, 'email', 'google']} />)
-    expect(links().map((link) => link.getAttribute('data-method'))).toEqual(['email', 'google'])
+    expect(links().map((link) => link.getAttribute('data-method'))).toEqual(['google'])
   })
 
   it('names the group after the notch on its edge: Secured by Ledvery', () => {
@@ -93,7 +92,6 @@ describe('LedverySignInCard', () => {
     render(<LedverySignInCard methods={['google', 'apple', 'email']} />)
     await settle()
     expect(links().map(query)).toEqual([
-      { path: '/api/auth/ledvery/start', provider: 'email', next: '/sign-in?plan=pro' },
       { path: '/api/auth/ledvery/start', provider: 'google', next: '/sign-in?plan=pro' },
       { path: '/api/auth/ledvery/start', provider: 'apple', next: '/sign-in?plan=pro' },
     ])
@@ -108,7 +106,7 @@ describe('LedverySignInCard', () => {
 
   it('uses the address the application gives', () => {
     render(<LedverySignInCard methods={['google', 'email']} startHref={(method) => `/go/${method}?x=1`} />)
-    expect(links().map((link) => link.getAttribute('href'))).toEqual(['/go/email?x=1', '/go/google?x=1'])
+    expect(links().map((link) => link.getAttribute('href'))).toEqual(['/go/google?x=1'])
   })
 
   it('runs onSelect, then sends the browser on with the visitor id', async () => {
@@ -117,16 +115,16 @@ describe('LedverySignInCard', () => {
       order.push('select:' + method)
     })
     assign.mockImplementation((to: string) => order.push('go:' + to))
-    render(<LedverySignInCard methods={['google', 'email']} next="/auth/done" onSelect={onSelect} />)
-    fireEvent.click(screen.getByRole('link', { name: 'Continue with email' }))
+    render(<LedverySignInCard methods={['google', 'facebook']} next="/auth/done" onSelect={onSelect} />)
+    fireEvent.click(screen.getByRole('link', { name: 'Continue with Facebook' }))
     await settle()
-    expect(onSelect).toHaveBeenCalledWith('email')
+    expect(onSelect).toHaveBeenCalledWith('facebook')
     expect(order).toEqual([
-      'select:email',
-      'go:/api/auth/ledvery/start?provider=email&next=%2Fauth%2Fdone&visitor=visitor_0d3f5d0e',
+      'select:facebook',
+      'go:/api/auth/ledvery/start?provider=facebook&next=%2Fauth%2Fdone&visitor=visitor_0d3f5d0e',
     ])
     // The chosen button shows it is working; the others are off.
-    expect(screen.getByRole('link', { name: 'Continue with email' }).getAttribute('aria-busy')).toBe('true')
+    expect(screen.getByRole('link', { name: 'Continue with Facebook' }).getAttribute('aria-busy')).toBe('true')
     expect(screen.getByRole('link', { name: 'Continue with Google' }).getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(screen.getByRole('link', { name: 'Continue with Google' }))
     await settle()
@@ -135,10 +133,10 @@ describe('LedverySignInCard', () => {
 
   it('starts one sign-in for a double click', async () => {
     const onSelect = vi.fn()
-    render(<LedverySignInCard methods={['google', 'email']} onSelect={onSelect} />)
+    render(<LedverySignInCard methods={['google', 'facebook']} onSelect={onSelect} />)
     fireEvent.click(screen.getByRole('link', { name: 'Continue with Google' }))
     fireEvent.click(screen.getByRole('link', { name: 'Continue with Google' }))
-    fireEvent.click(screen.getByRole('link', { name: 'Continue with email' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Continue with Facebook' }))
     await settle()
     expect(onSelect).toHaveBeenCalledTimes(1)
     expect(assign).toHaveBeenCalledTimes(1)
@@ -148,19 +146,19 @@ describe('LedverySignInCard', () => {
     const hrefs: Record<string, string> = {
       google: 'https://elsewhere.example/start?provider=google',
       apple: '/api/auth/ledvery/start?provider=apple&visitor=given_by_app',
-      email: '/custom/start?provider=email#top',
+      facebook: '/custom/start?provider=facebook#top',
     }
-    render(<LedverySignInCard methods={['google', 'apple', 'email']} startHref={(method) => hrefs[method]} />)
-    for (const name of ['Google', 'Apple', 'email']) {
+    render(<LedverySignInCard methods={['google', 'apple', 'facebook']} startHref={(method) => hrefs[method]} />)
+    for (const name of ['Google', 'Apple', 'Facebook']) {
       fireEvent.click(screen.getByRole('link', { name: `Continue with ${name}` }))
       await settle()
       cleanup()
-      render(<LedverySignInCard methods={['google', 'apple', 'email']} startHref={(method) => hrefs[method]} />)
+      render(<LedverySignInCard methods={['google', 'apple', 'facebook']} startHref={(method) => hrefs[method]} />)
     }
     expect(assign.mock.calls.map(([to]) => to)).toEqual([
       'https://elsewhere.example/start?provider=google',
       '/api/auth/ledvery/start?provider=apple&visitor=given_by_app',
-      '/custom/start?provider=email&visitor=visitor_0d3f5d0e#top',
+      '/custom/start?provider=facebook&visitor=visitor_0d3f5d0e#top',
     ])
   })
 
@@ -241,7 +239,7 @@ describe('LedverySignInCard', () => {
   it('says the application uses Ledvery, and which sign-ins will ask to continue to Ledvery', () => {
     const note = (methods: LedverySignInMethod[], footnote?: React.ReactNode, appName?: string) => {
       cleanup()
-      const { container } = render(<LedverySignInCard methods={methods} footnote={footnote} appName={appName} />)
+      const { container } = render(<LedverySignInCard methods={methods} inCard={{email: true, phone: false, phoneCountryCodes: []}} footnote={footnote} appName={appName} />)
       return container.querySelector('p')?.textContent ?? null
     }
     expect(note(['google', 'apple', 'email'], undefined, 'YouSnaps')).toBe(
@@ -384,13 +382,13 @@ describe('LedverySignInCard, sign-in inside the card', () => {
     cleanup()
     render(<LedverySignInCard methods={['google', 'email']} inCard={{ email: false, phone: true, phoneCountryCodes: ['1'] }} />)
     expect(screen.getByRole('button', { name: 'Use phone' })).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Continue with email' })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Continue with email' })).toBeNull()
     cleanup()
     render(<LedverySignInCard methods={['google']} inCard={both} />)
     expect(within(card()).queryAllByRole('button')).toEqual([])
     cleanup()
     render(<LedverySignInCard methods={['google', 'email']} />)
-    expect(links().map((link) => link.textContent)).toEqual(['Continue with email', 'Continue with Google'])
+    expect(links().map((link) => link.textContent)).toEqual(['Continue with Google'])
   })
 
   it('opens on Email outside the United States and Canada, and on Phone inside, after onSelect', async () => {
@@ -458,7 +456,7 @@ describe('LedverySignInCard, sign-in inside the card', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send code' }))
     await settle()
     expect(fetcher).not.toHaveBeenCalled()
-    expect(screen.getByRole('alert').textContent).toBe('Enter your email address, like name@example.com.')
+    expect(screen.getByText('Enter your email address, like name@example.com.')).toBeTruthy()
     expect(screen.getByRole('textbox', { name: 'Email address' }).getAttribute('aria-invalid')).toBe('true')
 
     fetcher.mockImplementationOnce(() =>
@@ -514,7 +512,7 @@ describe('LedverySignInCard, sign-in inside the card', () => {
     expect(assign).toHaveBeenCalledWith('/auth/done')
   })
 
-  it('opens the connect step, and sends a two-step account to the password page', async () => {
+  it('opens the connect step, and stays in the card if a password is required', async () => {
     fetcher
       .mockImplementationOnce(() => sent('email', 'old@example.com'))
       .mockImplementationOnce(() => answer({ success: false, error: { code: 'LINK_REQUIRED' }, data: { redirect: '/auth?link=1' } }, 409))
@@ -536,7 +534,8 @@ describe('LedverySignInCard, sign-in inside the card', () => {
     await settle()
     fireEvent.change(screen.getByRole('textbox', { name: '6-digit code' }), { target: { value: '222222' } })
     await settle()
-    expect(assign).toHaveBeenLastCalledWith('/api/auth/ledvery/start?provider=email&next=%2Fauth%2Fdone&visitor=visitor_0d3f5d0e')
+    expect(assign).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('alert').textContent).toContain('Additional verification')
   })
 
   it('shows a wrong code, clears it, and lets the person try again', async () => {
@@ -597,7 +596,7 @@ describe('LedverySignInCard, sign-in inside the card', () => {
   })
 
   it("holds its icons' size and lines against a page that styles every svg", () => {
-    const { container } = render(<LedverySignInCard methods={['email']} />)
+    const { container } = render(<LedverySignInCard methods={['email']} inCard={both} />)
     const lock = container.querySelector<SVGElement>('.sm-ledvery-card__lock')!
     expect(lock.style.fill).toBe('none')
     expect(lock.style.width).toBe('14px')
